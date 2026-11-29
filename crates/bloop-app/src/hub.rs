@@ -219,11 +219,10 @@ impl Hub {
             }
             _ => Vec::new(),
         };
-        let lists = state
-            .settings
-            .as_ref()
-            .map(|settings| prompts::app_lists(settings, &self.defaults))
-            .unwrap_or_default();
+        let lists = match &state.settings {
+            Ok(settings) => prompts::app_lists(settings, &self.defaults),
+            Err(_) => AppLists::new(),
+        };
         Some(View {
             settings: match &state.settings {
                 Ok(settings) => Ok(Summary {
