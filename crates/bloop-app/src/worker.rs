@@ -100,13 +100,13 @@ pub(crate) struct Limits {
 }
 
 impl Default for Limits {
-    /// Operation limits: connection 5 s, inactivity 5 s, and completion 15 s.
+    /// Operation limits: connection 5 s, inactivity 5 s, and completion 60 s.
     /// These are configured bounds, not measured latencies.
     fn default() -> Self {
         Self {
             connection: Duration::from_secs(5),
             inactivity: Duration::from_secs(5),
-            completion: Duration::from_secs(15),
+            completion: Duration::from_secs(60),
         }
     }
 }

@@ -263,7 +263,7 @@ These are implementation limits, not latency guarantees.
 | Audio chunk | 100 ms | `domain.rs` |
 | Transcription connection | 5 s | `worker.rs` |
 | Each audio send | 5 s | `worker.rs` |
-| Transcription finish, after the queue drains | 15 s | `worker.rs` |
+| Transcription finish, after the queue drains | 60 s | `worker.rs` |
 | Provider events read before a send | 64 | `mistral/transcribe.rs` |
 | WebSocket frame and message | 1 MiB | `mistral/transcribe.rs` |
 | Correction request, including the body | 8 s | `main.rs` |
