@@ -77,7 +77,7 @@ Escape or other input during the capture cancels it. System sleep cancels the ca
 - `main` gets `MainThreadMarker` one time and passes it to the modules that need it.
 - The audio callback uses preallocated storage. It does not allocate, lock, log, or wait for network I/O (`bloop-audio/src/capture.rs`, `rtrb` queue in `buffer.rs`).
 - One Tokio worker thread, named `bloop-worker`, runs the asynchronous tasks. The worker waits 20 ms between queue drains, and checks the queue failure at the same interval while a provider operation runs.
-- The driver owns one transcription task for each generation. A dropped task aborts its work and releases its queue and connection (`Task::drop`; `worker/tests.rs`: `dropping_the_task_releases_the_session_during_send_and_finish`).
+- The driver owns one transcription task for each generation. A dropped task aborts its work and releases its queue, its connection, and its kept audio (`Task::drop`; `worker/tests.rs`: `dropping_the_task_releases_the_session_during_send_and_finish`, `dropping_the_task_during_the_replay_releases_its_session`).
 - A report task converts a panic of the work task into `CaptureFailed` with `AppError::Internal` (`worker/tests.rs`: `a_panic_in_the_provider_fails_the_capture`).
 - Events return to the main thread through `MainSink`, a block on the main dispatch queue. If the handler is running, the event goes to the end of the queue, so the handler never runs inside itself (`bloop-macos/src/events.rs` tests: `deliver_runs_the_handler`, `a_deliver_inside_the_handler_does_not_run_the_handler_inside_itself`). The tests never drain the main queue, so none checks the delivery of a re-queued event.
 - The hub and the menu source run on the main thread only. A hub borrow contains file I/O, parsing, and object construction, and never an AppKit call. A failed borrow is logged, never a panic (`hub/tests.rs`: `the_driver_gets_the_last_snapshot_when_the_hub_is_in_use`, `the_view_of_a_hub_in_use_is_none`).
@@ -121,12 +121,15 @@ The device runs at its native rate. The callback mixes the channels to mono and 
 - The capture starts without waiting for the provider connection. The samples wait in the queue (`worker/tests.rs`: `a_slow_connection_keeps_the_audio_of_the_capture`).
 - The worker converts the native rate to 16 kHz with an FFT resampler on 20 ms blocks. It removes the resampler delay, and the output does not depend on how the pushes divide the input (`convert.rs` tests).
 - The worker encodes the samples as signed 16-bit little-endian PCM and sends complete chunks of 100 ms in capture order. At release, it flushes the converter and sends the remaining samples without waiting for a full chunk (`worker/tests.rs`: `the_capture_audio_goes_in_chunks_of_100_ms_and_the_end_sends_the_rest`, `a_48_khz_capture_reaches_the_session_at_16_khz_in_chunks_of_100_ms`).
+- The worker keeps each sent chunk in memory, in send order, for the replay. The kept audio grows by 32,000 bytes for each second of capture and has no limit, because the capture has no maximum duration. It drops when the transcription ends, before the text steps, or when the task drops (`complete` in `worker.rs`). No test checks this drop. Bloop writes it to no file.
 - Normal completion drains the accepted samples, flushes the conversion, and calls `finish` one time. `finish` consumes the session and returns one complete transcript (`worker/tests.rs`: `a_capture_without_samples_finishes_once`).
-- A provider failure during the capture fails the capture. A failure after the release fails the job (`worker/tests.rs`: `a_provider_failure_while_streaming_fails_the_capture`, `a_failed_finish_fails_the_job`).
-- The connection, each send, and the finish have separate time limits. No limit applies to the recording duration (`worker/tests.rs`: `a_start_that_never_answers_fails_the_capture_after_the_connection_limit`, `the_inactivity_limit_applies_to_each_send_and_not_to_the_capture`, `a_finish_that_never_answers_fails_the_job_after_the_completion_limit`).
-- An expired operation is dropped, which releases what it holds. A cancelled send discards the session, and the chunk is never retried.
+- A provider failure during the capture fails the capture, and so does a send failure while the backlog drains after the release. Neither opens a second session (`worker/tests.rs`: `a_provider_failure_while_streaming_fails_the_capture`, `a_provider_failure_after_the_key_release_fails_the_capture`).
+- When `finish` fails, after all the audio is sent, the worker drops the first session, opens a new session, sends the kept chunks again in the same order without pacing, and finishes that session. Every `finish` error starts this replay, and there is one replay only (`worker/tests.rs`: `a_failed_finish_replays_the_capture_audio_on_a_new_session_and_gives_the_text`, `a_failed_finish_fails_the_job`).
+- A failure of the replay at its start, a send, or its finish fails the job with the error of the replay (`worker/tests.rs`: `a_failed_replay_fails_the_job_with_the_error_of_the_replay`, `a_failed_finish_fails_the_job`).
+- The connection, each send, and the finish have separate time limits, and the replay session applies them again. No limit applies to the recording duration (`worker/tests.rs`: `a_start_that_never_answers_fails_the_capture_after_the_connection_limit`, `the_inactivity_limit_applies_to_each_send_and_not_to_the_capture`, `a_finish_that_never_answers_fails_the_job_after_the_completion_limit`, `a_failed_replay_fails_the_job_with_the_error_of_the_replay`).
+- An expired operation is dropped, which releases what it holds. A cancelled send discards the session. A send failure never sends a chunk again: only a failed `finish` starts the replay.
 
-The Mistral adapter (`bloop-providers/src/mistral/transcribe.rs`, tests in `transcribe/tests.rs`) opens one WebSocket connection for each dictation.
+The Mistral adapter (`bloop-providers/src/mistral/transcribe.rs`, tests in `transcribe/tests.rs`) opens one WebSocket connection for each session: one for each dictation, and one more for a replay.
 It applies the sample rate, the delay setting, the language, and the dictionary as the session settings before the first chunk. Then it sends each chunk as base64 PCM.
 
 - Partial transcripts stay inside the adapter. Only the complete transcript of `transcription.done` reaches the pipeline (`deltas_during_audio_and_before_done_are_ignored`).
@@ -134,7 +137,7 @@ It applies the sample rate, the delay setting, the language, and the dictionary 
 - A complete transcript does not wait for a successful WebSocket close.
 - Dropping the session, the pending connection, or the pending finish closes the connection (`dropping_the_session_during_audio_closes_the_connection` and the two other `dropping_*` tests).
 - An HTTP refusal of the handshake maps 401 and 403 to `Unauthorized` and the other statuses to `Http(status)`. An `error` event or an unexpected event is `InvalidResponse`. A lost connection is `Network`.
-- Bloop does not reconnect, replay audio, or upload a recording after a streaming failure. It stores no audio file.
+- The adapter never reconnects a session. Only the worker opens a second session, for the replay after a failed `finish`. Bloop has no file upload and stores no audio file.
 
 ## Correction pipeline
 
@@ -264,6 +267,7 @@ These are implementation limits, not latency guarantees.
 | Transcription connection | 5 s | `worker.rs` |
 | Each audio send | 5 s | `worker.rs` |
 | Transcription finish, after the queue drains | 60 s | `worker.rs` |
+| Replays after a failed finish | 1 | `worker.rs` |
 | Provider events read before a send | 64 | `mistral/transcribe.rs` |
 | WebSocket frame and message | 1 MiB | `mistral/transcribe.rs` |
 | Correction request, including the body | 8 s | `main.rs` |
@@ -278,7 +282,7 @@ These are implementation limits, not latency guarantees.
 | `config.toml`, `dictionary.toml`, prompt file | 64 KiB, 256 KiB, 32 KiB | `settings/mod.rs`, `dictionary.rs`, `prompts.rs` |
 | Log rotation | 5 MiB at start | `logging.rs` |
 
-There is no total deadline for the audio backlog after the release. Each send has its own deadline before `finish` starts, so a slow connection can delay the completion and the later insertions.
+The connection, send, and finish limits apply to each session. There is no total deadline for the audio backlog after the release, or for the replay: each send has its own deadline. A slow connection or a replay can therefore delay the completion and the later insertions.
 
 ## Quit path
 

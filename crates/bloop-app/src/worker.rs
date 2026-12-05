@@ -1,5 +1,5 @@
 //! Transcription task of one generation: reads the audio queue, streams it to the provider,
-//! applies the text steps, and sends the result event.
+//! replays it once on a new session when the finish fails, applies the text steps, and sends the result event.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bloop_audio::buffer::{EndMark, Reader, Status};
 use bloop_audio::convert::{self, ConvertError, Converter};
-use bloop_core::domain::{AudioChunk, Generation};
+use bloop_core::domain::{AudioChunk, Generation, Transcript};
 use bloop_core::error::{AppError, AudioQueueError, ProviderError};
 use bloop_core::pipeline::Pipeline;
 use bloop_core::ports::ai::{ChatModel, Transcriber, TranscriptionOptions, TranscriptionSession};
@@ -36,6 +36,15 @@ pub(crate) struct Speech {
 }
 
 impl Speech {
+    /// The settings of each provider session of the job.
+    fn options(&self) -> TranscriptionOptions<'_> {
+        TranscriptionOptions {
+            language: &self.language,
+            vocabulary: &self.vocabulary,
+            sample_rate: convert::RATE,
+        }
+    }
+
     /// Returns the correction steps when they are available.
     /// Logs the choice of the job, without text.
     fn text_steps(&self, generation: Generation) -> Option<&Pipeline> {
@@ -202,37 +211,84 @@ async fn transcribe(
     mut reader: Reader,
     speech: Arc<Speech>,
 ) -> Event {
-    let session = match stream(generation, rate, &mut reader, &speech).await {
-        Ok(session) => session,
+    let (session, chunks) = match stream(generation, rate, &mut reader, &speech).await {
+        Ok(streamed) => streamed,
         Err(error) => return Event::CaptureFailed(generation, error),
     };
-    let finishing = Instant::now();
-    match within(speech.limits.completion, session.finish()).await {
-        Ok(transcript) => {
-            tracing::info!(
-                ?generation,
-                millis = finishing.elapsed().as_millis(),
-                chars = transcript.as_str().chars().count(),
-                "the transcript is complete"
-            );
-            let raw = Pipeline::new(Vec::new());
-            let pipeline = speech.text_steps(generation).unwrap_or(&raw);
-            let output = pipeline.run(generation, transcript).await;
-            for report in &output.report {
-                tracing::info!(
-                    ?generation,
-                    step = report.step,
-                    result = ?report.result,
-                    "a text step ended"
-                );
-            }
-            output.event
-        }
-        Err(error) => Event::WorkFailed(generation, AppError::Provider(error)),
+    let transcript = match complete(generation, &speech, session, chunks).await {
+        Ok(transcript) => transcript,
+        Err(error) => return Event::WorkFailed(generation, AppError::Provider(error)),
+    };
+    let raw = Pipeline::new(Vec::new());
+    let pipeline = speech.text_steps(generation).unwrap_or(&raw);
+    let output = pipeline.run(generation, transcript).await;
+    for report in &output.report {
+        tracing::info!(
+            ?generation,
+            step = report.step,
+            result = ?report.result,
+            "a text step ended"
+        );
     }
+    output.event
+}
+
+/// Finishes `session` and returns its transcript.
+///
+/// When the finish fails, it replays `chunks`, the audio of the capture in send order, on a new session.
+/// There is one replay only. `chunks` drops when this function returns, before the text steps.
+async fn complete(
+    generation: Generation,
+    speech: &Speech,
+    session: Box<dyn TranscriptionSession>,
+    chunks: Vec<AudioChunk>,
+) -> Result<Transcript, ProviderError> {
+    let finishing = Instant::now();
+    let (transcript, retried) = match within(speech.limits.completion, session.finish()).await {
+        Ok(transcript) => (transcript, false),
+        Err(error) => {
+            tracing::warn!(
+                ?generation,
+                ?error,
+                "the transcription failed after the release, the worker retries once with the capture audio"
+            );
+            (replay(generation, speech, &chunks).await?, true)
+        }
+    };
+    tracing::info!(
+        ?generation,
+        millis = finishing.elapsed().as_millis(),
+        chars = transcript.as_str().chars().count(),
+        retried,
+        "the transcript is complete"
+    );
+    Ok(transcript)
+}
+
+/// Opens a new session of `speech`, sends `chunks` to it without pacing, and finishes it.
+/// The capture has ended, so each operation has only its time limit.
+async fn replay(
+    generation: Generation,
+    speech: &Speech,
+    chunks: &[AudioChunk],
+) -> Result<Transcript, ProviderError> {
+    let started = Instant::now();
+    let start = speech.transcriber.start(speech.options());
+    let mut session = within(speech.limits.connection, start).await?;
+    tracing::info!(
+        ?generation,
+        millis = started.elapsed().as_millis(),
+        chunks = chunks.len(),
+        "the retry session opened"
+    );
+    for chunk in chunks {
+        within(speech.limits.inactivity, session.send_audio(chunk)).await?;
+    }
+    within(speech.limits.completion, session.finish()).await
 }
 
 /// Streams the samples of `reader`, at `rate` in Hz, until the end of the capture.
+/// Returns the session and the chunks that it received, in send order.
 ///
 /// It converts the samples to `convert::RATE` and sends them at that rate.
 /// During the capture, it sends only complete chunks and keeps the remaining samples for the next drain.
@@ -242,16 +298,11 @@ async fn stream(
     rate: NonZeroU32,
     reader: &mut Reader,
     speech: &Speech,
-) -> Result<Box<dyn TranscriptionSession>, AppError> {
+) -> Result<(Box<dyn TranscriptionSession>, Vec<AudioChunk>), AppError> {
     let started = Instant::now();
     let failed = move |error| conversion_failed(generation, &error);
     let mut converter = Converter::new(rate).map_err(failed)?;
-    let options = TranscriptionOptions {
-        language: &speech.language,
-        vocabulary: &speech.vocabulary,
-        sample_rate: convert::RATE,
-    };
-    let start = speech.transcriber.start(options);
+    let start = speech.transcriber.start(speech.options());
     let mut session = watch(reader, speech.limits.connection, start).await?;
     let mut captured = Vec::new();
     let mut status = reader.drain(&mut captured).map_err(AppError::AudioQueue)?;
@@ -265,7 +316,7 @@ async fn stream(
     let length = AudioChunk::length(convert::RATE).get();
     let limit = speech.limits.inactivity;
     let mut samples = Vec::new();
-    let mut chunks = 0_usize;
+    let mut chunks = Vec::new();
     let mut sent = 0_usize;
     loop {
         converter.push(&captured, &mut samples).map_err(failed)?;
@@ -274,27 +325,27 @@ async fn stream(
             break;
         }
         let ready = samples.len() / length * length;
-        chunks += send(&mut *session, reader, limit, &samples[..ready]).await?;
+        send(&mut *session, reader, limit, &samples[..ready], &mut chunks).await?;
         sent += ready;
         samples.drain(..ready);
         tokio::time::sleep(POLL).await;
         status = reader.drain(&mut captured).map_err(AppError::AudioQueue)?;
     }
     converter.flush(&mut samples).map_err(failed)?;
-    chunks += send(&mut *session, reader, limit, &samples).await?;
+    send(&mut *session, reader, limit, &samples, &mut chunks).await?;
     sent += samples.len();
     tracing::info!(
         ?generation,
-        chunks,
+        chunks = chunks.len(),
         samples = sent,
         samples_hz = convert::RATE.get(),
         millis = started.elapsed().as_millis(),
         "the capture audio drained"
     );
-    Ok(session)
+    Ok((session, chunks))
 }
 
-/// Sends `samples`, at `convert::RATE`, in chunks, and returns the number of chunks.
+/// Sends `samples`, at `convert::RATE`, in chunks, and appends each sent chunk to `chunks`.
 async fn send(
     session: &mut dyn TranscriptionSession,
     // `&mut` here, in `watch`, and in `queue_failure`: `Reader` is not `Sync`, so a `&Reader` held across an
@@ -302,13 +353,13 @@ async fn send(
     reader: &mut Reader,
     limit: Duration,
     samples: &[f32],
-) -> Result<usize, AppError> {
-    let mut chunks = 0;
+    chunks: &mut Vec<AudioChunk>,
+) -> Result<(), AppError> {
     for chunk in AudioChunk::split(samples, convert::RATE) {
         watch(reader, limit, session.send_audio(&chunk)).await?;
-        chunks += 1;
+        chunks.push(chunk);
     }
-    Ok(chunks)
+    Ok(())
 }
 
 /// Logs a conversion failure, without audio, and fails the capture with `Internal`:

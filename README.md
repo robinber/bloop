@@ -7,11 +7,11 @@
 
 Bloop is a macOS menu bar app for French dictation, written in Rust with native AppKit.
 Hold **Right Command**, speak, and release the key. Bloop streams your voice to Mistral while you speak, completes the transcript, corrects it with a chat model when you ask for it, and pastes the text into the field that had the focus.
-It has no window and keeps no recording.
+It has no window and saves no recording.
 
 ## Features
 
-- Streaming transcription with the Mistral Voxtral realtime model. One WebSocket connection serves each dictation.
+- Streaming transcription with the Mistral Voxtral realtime model. One WebSocket connection serves each dictation. When the transcription fails at its end, after all the audio is sent, a second connection receives the same audio once.
 - Optional correction by a Mistral chat model, switched on and off from the menu bar. Two built-in prompts, `natural-light` for everyday text and `code` for technical dictation, and your own prompt files.
 - A dictionary of names and technical terms that the speech model receives with each dictation.
 - A small indicator at the bottom of the screen. It shows the icon of the target application and follows your voice level.
@@ -147,8 +147,8 @@ The [configuration guide](docs/SETUP.md) lists every key, its default value, and
 
 ## Privacy
 
-- **What leaves your Mac.** During a dictation, Bloop sends the audio, as 16 kHz PCM, the language, and the written forms of your dictionary to the Mistral realtime transcription API. When **Correct text** is on, it also sends the complete transcript and the prompt of the dictation to the Mistral chat completions API. Bloop connects to no other service.
-- **What Bloop stores.** The settings file, the dictionary, your prompt files, and a log. Bloop writes no audio file and no history of your dictations. The last result stays in memory for **Copy last result** until a newer result replaces it or Bloop quits.
+- **What leaves your Mac.** During a dictation, Bloop sends the audio, as 16 kHz PCM, the language, and the written forms of your dictionary to the Mistral realtime transcription API. When the transcription fails at its end, after all the audio is sent, Bloop sends the same audio a second time on a new connection. When **Correct text** is on, it also sends the complete transcript and the prompt of the dictation to the Mistral chat completions API. Bloop connects to no other service.
+- **What Bloop stores.** The settings file, the dictionary, your prompt files, and a log. Bloop writes no audio file and no history of your dictations. The audio of a dictation stays in memory until its transcription ends. The last result stays in memory for **Copy last result** until a newer result replaces it or Bloop quits.
 - **The API key.** It lives in macOS Keychain. Bloop never writes it to the settings, the log, an error message, or a command line.
 - **The log.** `~/Library/Logs/Bloop/bloop.log` records events, durations, character counts, nonsecret settings such as the model identifiers, the bundle identifier of the application in front at key press when **Correct text** is on, the name and bundle identifier of the application in front at key release, and error categories. It never contains audio, transcript text, prompt text, dictionary entries, or the key.
 

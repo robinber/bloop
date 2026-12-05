@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bloop_audio::buffer::{self, Writer};
 use bloop_audio::convert;
-use bloop_core::domain::Generation;
+use bloop_core::domain::{AudioChunk, Generation};
 use bloop_core::error::{AppError, AudioQueueError, ProviderError};
 use bloop_core::ports::ai::Finish;
 use bloop_core::ports::platform::AudioSink;
@@ -36,10 +36,25 @@ impl Run {
     }
 
     fn start_at(rate: NonZeroU32, script: Script, capacity: usize, limits: Limits) -> Self {
+        Self::spawn(rate, &[], script, capacity, limits)
+    }
+
+    /// Starts a run whose first session follows `first` and whose later sessions follow `retry`.
+    fn retry(first: Script, retry: Script, limits: Limits) -> Self {
+        Self::spawn(RATE, &[first], retry, CAPACITY, limits)
+    }
+
+    fn spawn(
+        rate: NonZeroU32,
+        first: &[Script],
+        script: Script,
+        capacity: usize,
+        limits: Limits,
+    ) -> Self {
         let (writer, reader) = buffer::new(capacity);
         let fake = Fake::default();
         let generation = generation();
-        let speech = Ok(Arc::new(fake.speech(script, limits)));
+        let speech = Ok(Arc::new(fake.sessions(first, script, limits)));
         let task = fake
             .spawner()
             .spawn(generation, rate, reader, &speech)
@@ -403,6 +418,7 @@ async fn a_provider_failure_while_streaming_fails_the_capture() {
         settle().await;
 
         assert_eq!(run.log.take(), calls, "{script:?}");
+        assert_eq!(run.rates.take(), [RATE], "{script:?}");
         assert_matches!(
             run.only_event(),
             Event::CaptureFailed(_, AppError::Provider(error)) if error == expected,
@@ -424,6 +440,7 @@ async fn a_provider_failure_after_the_key_release_fails_the_capture() {
     settle().await;
 
     assert_eq!(run.log.take(), [Call::Drop]);
+    assert_eq!(run.rates.take(), [RATE]);
     assert_matches!(
         run.only_event(),
         Event::CaptureFailed(_, AppError::Provider(ProviderError::Network))
@@ -448,19 +465,143 @@ async fn a_failed_finish_fails_the_job() {
         ..Script::default()
     };
     let mut run = Run::start(script, CAPACITY, LONG);
+    let audio = samples(100);
 
-    run.push(&samples(100)).unwrap();
+    run.push(&audio).unwrap();
     run.end_capture();
     settle().await;
 
-    assert_matches!(
-        run.log.take().as_slice(),
-        [Call::Audio(_), Call::Finish, Call::Drop]
+    assert_eq!(
+        run.log.take(),
+        [
+            Call::Audio(pcm(&audio)),
+            Call::Finish,
+            Call::Drop,
+            Call::Audio(pcm(&audio)),
+            Call::Finish,
+            Call::Drop
+        ]
     );
+    assert_eq!(run.rates.take(), [RATE, RATE]);
     assert_matches!(
         run.only_event(),
-        Event::WorkFailed(_, AppError::Provider(ProviderError::Timeout))
+        Event::WorkFailed(generation, AppError::Provider(ProviderError::Timeout))
+            if generation == run.generation
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_finish_replays_the_capture_audio_on_a_new_session_and_gives_the_text() {
+    let first = Script {
+        finish: Reply::Fail(ProviderError::Network),
+        ..Script::default()
+    };
+    let mut run = Run::retry(first, Script::default(), LONG);
+    let audio = samples(4_900);
+
+    run.push(&audio).unwrap();
+    settle().await;
+    run.end_capture();
+    settle().await;
+
+    let session = || {
+        AudioChunk::split(&audio, RATE)
+            .map(|chunk| Call::Audio(chunk.as_bytes().to_vec()))
+            .chain([Call::Finish, Call::Drop])
+    };
+    let calls = run.log.take();
+    assert_eq!(
+        chunk_lengths(&calls),
+        [3_200, 3_200, 3_200, 200, 3_200, 3_200, 3_200, 200]
+    );
+    assert_eq!(calls, session().chain(session()).collect::<Vec<_>>());
+    assert_eq!(run.rates.take(), [RATE, RATE]);
+    assert_matches!(
+        run.only_event(),
+        Event::TextReady(generation, text) if generation == run.generation && text.as_str() == TEXT
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_replay_fails_the_job_with_the_error_of_the_replay() {
+    let first = Script {
+        finish: Reply::Fail(ProviderError::Network),
+        ..Script::default()
+    };
+    let audio = samples(100);
+    let short_connection = Limits {
+        connection: Duration::from_secs(2),
+        ..LONG
+    };
+    let short_inactivity = Limits {
+        inactivity: Duration::from_secs(2),
+        ..LONG
+    };
+    let failures = [
+        (
+            Script {
+                start: Reply::Fail(ProviderError::Unauthorized),
+                ..Script::default()
+            },
+            LONG,
+            vec![],
+            ProviderError::Unauthorized,
+        ),
+        (
+            Script {
+                send: Reply::Fail(ProviderError::InvalidResponse),
+                ..Script::default()
+            },
+            LONG,
+            vec![Call::Drop],
+            ProviderError::InvalidResponse,
+        ),
+        (
+            Script {
+                finish: Reply::Fail(ProviderError::Timeout),
+                ..Script::default()
+            },
+            LONG,
+            vec![Call::Audio(pcm(&audio)), Call::Finish, Call::Drop],
+            ProviderError::Timeout,
+        ),
+        (
+            Script {
+                start: Reply::Never,
+                ..Script::default()
+            },
+            short_connection,
+            vec![],
+            ProviderError::Timeout,
+        ),
+        (
+            Script {
+                send: Reply::Never,
+                ..Script::default()
+            },
+            short_inactivity,
+            vec![Call::Drop],
+            ProviderError::Timeout,
+        ),
+    ];
+    for (retry, limits, replay, expected) in failures {
+        let mut run = Run::retry(first, retry, limits);
+
+        run.push(&audio).unwrap();
+        run.end_capture();
+        settle().await;
+
+        let mut calls = vec![Call::Audio(pcm(&audio)), Call::Finish, Call::Drop];
+        calls.extend(replay);
+        assert_eq!(run.log.take(), calls, "{retry:?}");
+        assert_eq!(run.rates.take(), [RATE, RATE], "{retry:?}");
+        assert_matches!(
+            run.only_event(),
+            Event::WorkFailed(generation, AppError::Provider(error))
+                if generation == run.generation && error == expected,
+            "{retry:?}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -505,6 +646,58 @@ async fn dropping_the_task_releases_the_session_during_send_and_finish() {
 
         assert_eq!(run.log.take(), [Call::Drop], "{script:?}");
         assert!(run.events.take().is_empty(), "{script:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_the_task_during_the_replay_releases_its_session() {
+    let first = Script {
+        finish: Reply::Fail(ProviderError::Network),
+        ..Script::default()
+    };
+    let audio = samples(100);
+    let waits = [
+        (
+            Script {
+                start: Reply::Never,
+                ..Script::default()
+            },
+            vec![],
+            vec![],
+        ),
+        (
+            Script {
+                send: Reply::Never,
+                ..Script::default()
+            },
+            vec![],
+            vec![Call::Drop],
+        ),
+        (
+            Script {
+                finish: Reply::Never,
+                ..Script::default()
+            },
+            vec![Call::Audio(pcm(&audio)), Call::Finish],
+            vec![Call::Drop],
+        ),
+    ];
+    for (retry, replay, released) in waits {
+        let mut run = Run::retry(first, retry, LONG);
+
+        run.push(&audio).unwrap();
+        run.end_capture();
+        settle().await;
+        let mut calls = vec![Call::Audio(pcm(&audio)), Call::Finish, Call::Drop];
+        calls.extend(replay);
+        assert_eq!(run.log.take(), calls, "{retry:?}");
+        assert_eq!(run.rates.take(), [RATE, RATE], "{retry:?}");
+        assert!(run.events.take().is_empty(), "{retry:?}");
+        run.task = None;
+        settle().await;
+
+        assert_eq!(run.log.take(), released, "{retry:?}");
+        assert!(run.events.take().is_empty(), "{retry:?}");
     }
 }
 
@@ -571,15 +764,26 @@ async fn a_finish_that_never_answers_fails_the_job_after_the_completion_limit() 
         ..LONG
     };
     let mut run = Run::start(script, CAPACITY, limits);
+    let audio = samples(100);
 
-    run.push(&samples(100)).unwrap();
+    run.push(&audio).unwrap();
     run.end_capture();
     sleep(Duration::from_millis(1_900)).await;
-    assert_matches!(run.log.take().as_slice(), [Call::Audio(_), Call::Finish]);
+    assert_eq!(run.log.take(), [Call::Audio(pcm(&audio)), Call::Finish]);
+    assert!(run.events.take().is_empty());
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        run.log.take(),
+        [Call::Drop, Call::Audio(pcm(&audio)), Call::Finish]
+    );
+    assert!(run.events.take().is_empty());
+    sleep(Duration::from_millis(1_800)).await;
+    assert_eq!(run.log.take(), [] as [Call; 0]);
     assert!(run.events.take().is_empty());
     sleep(Duration::from_millis(200)).await;
 
     assert_eq!(run.log.take(), [Call::Drop]);
+    assert_eq!(run.rates.take(), [RATE, RATE]);
     assert_matches!(
         run.only_event(),
         Event::WorkFailed(generation, AppError::Provider(ProviderError::Timeout))

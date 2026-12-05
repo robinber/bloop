@@ -53,7 +53,9 @@ The workspace manifests are the source of truth. When they change, update this s
   The AI ports return `BoxFuture`, so that the settings select the provider at run time.
 - The dictation key is Right Command. The capture starts after the hold threshold and ends at key release.
 - Streaming is the only transcription path. Speech providers implement one streaming contract.
-  There is no file transcription, no upload fallback, and no automatic audio replay.
+  There is no file transcription and no upload fallback.
+  When `finish` fails after all the audio is sent, the worker replays the capture audio once, from memory, on a new streaming session.
+  A provider failure during the capture, or a send failure while the backlog drains after the release, fails the capture without a replay.
 - Capture has no maximum duration.
 - Bloop has no settings window. The settings are `config.toml` and the status menu.
 - Each generation keeps its settings snapshot. Insertion follows capture order.
@@ -113,7 +115,7 @@ Documentation-only changes do not require new tests.
 | --- | --- |
 | `crates/bloop-core/src/session.rs` | Event sequences, command order, stale generations, and job cleanup |
 | `crates/bloop-core/src/pipeline.rs` and `crates/bloop-core/src/steps/` | Fake providers: empty transcript, text steps, and fallback after a failed correction |
-| Streaming ports, audio queue, converter, driver, and worker | Ordered audio, conversion and flush, finish, cancellation, full queue, failure, and stale results |
+| Streaming ports, audio queue, converter, driver, and worker | Ordered audio, conversion and flush, finish, retry after a failed finish, cancellation, full queue, failure, and stale results |
 | `crates/bloop-app/src/files.rs` and `crates/bloop-app/src/settings/` | Bounded reads, valid defaults, comment preservation, overlapping writers, and cleanup after a failed write |
 | `crates/bloop-app/src/hub.rs` | Temporary folders and a fake `SecretStore`: refresh, invalid files, snapshot isolation, chat model reuse, and menu writes |
 | Provider logging and text-bearing `Debug` implementations | Sentinel values must not appear in logs or debug output |

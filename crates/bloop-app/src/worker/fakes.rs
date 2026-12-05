@@ -121,8 +121,15 @@ impl Fake {
 
     /// Returns speech whose sessions follow `script`, with the correction off.
     pub(crate) fn speech(&self, script: Script, limits: Limits) -> Speech {
+        self.sessions(&[], script, limits)
+    }
+
+    /// Returns the speech of [`Fake::speech`] whose first sessions follow `first`, in start order.
+    /// Every later session follows `script`.
+    pub(crate) fn sessions(&self, first: &[Script], script: Script, limits: Limits) -> Speech {
         Speech {
             transcriber: Box::new(FakeTranscriber {
+                first: Mutex::new(first.iter().copied().collect()),
                 script,
                 log: Arc::clone(&self.log),
                 rates: Arc::clone(&self.rates),
@@ -229,6 +236,7 @@ impl Drop for Open<'_> {
 }
 
 struct FakeTranscriber {
+    first: Mutex<VecDeque<Script>>,
     script: Script,
     log: Arc<Recorder<Call>>,
     rates: Arc<Recorder<NonZeroU32>>,
@@ -240,10 +248,16 @@ impl Transcriber for FakeTranscriber {
         options: TranscriptionOptions<'a>,
     ) -> BoxFuture<'a, Result<Box<dyn TranscriptionSession>, ProviderError>> {
         self.rates.push(options.sample_rate);
+        let script = self
+            .first
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(self.script);
         Box::pin(async move {
-            self.script.start.wait().await?;
+            script.start.wait().await?;
             let session = FakeSession {
-                script: self.script,
+                script,
                 log: Arc::clone(&self.log),
             };
             Ok(Box::new(session) as Box<dyn TranscriptionSession>)

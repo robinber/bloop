@@ -433,7 +433,11 @@ async fn a_failed_finish_removes_the_job_and_the_next_job_still_pastes() {
 
     let failed = dictate(&mut driver, &fake).await;
 
-    assert_eq!(fake.log.take(), [Call::Finish, Call::Drop]);
+    assert_eq!(
+        fake.log.take(),
+        [Call::Finish, Call::Drop, Call::Finish, Call::Drop]
+    );
+    assert_eq!(fake.rates.take(), [RATE, RATE]);
     assert_eq!(driver.output.inserted, []);
     assert_eq!(driver.output.cancelled, [failed]);
     assert_eq!(

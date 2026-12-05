@@ -34,7 +34,7 @@ impl fmt::Debug for TranscriptionOptions<'_> {
     }
 }
 
-/// A speech provider that transcribes an audio stream during the capture.
+/// A speech provider that transcribes an audio stream: the capture, or its replay after a failed finish.
 pub trait Transcriber: Send + Sync {
     /// Opens a session and applies the options.
     ///
