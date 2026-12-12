@@ -17,14 +17,14 @@ Quit any running copy of Bloop. From the repository root, start the rebuilt bund
 BLOOP_CORE_PORT=8765 target/release/Bloop.app/Contents/MacOS/Bloop
 ```
 
-Check for **Core · French · No chat** in the status menu before you dictate. The menu identifies the selected provider. It does not check the connection.
+Check for **Core · French · No chat** in the status menu before you dictate. To use the Core server's proofreader, start the same bundle with both `BLOOP_CORE_PORT=8765` and `BLOOP_CORE_CORRECTION=1`. The menu then shows **Core · French · Proofreading**. The server must have a correction model loaded. To disable proofreading, omit the correction variable or set it to `0`. Other values or a correction variable without a port stop startup. The menu identifies the mode. It does not check the connection.
 
 - Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The port accepts a number from 1 to 65535. An invalid value stops startup.
 - Use `language = "fr"` or leave the default. Core uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
 - The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
-- Bloop skips Keychain and chat correction even when `[refine] enabled` is true. It hides **Correct text**, **Prompt**, and **Model**. Your settings file stays in place and must still be valid.
+- Bloop skips Keychain and Mistral correction even when `[refine] enabled` is true. It hides **Correct text**, **Prompt**, and **Model**. Your settings file stays in place and must still be valid.
 - Red bars can mean the server is busy, the tunnel is down, the language is unsupported, or Core asked for review. Bloop never sends the audio to Mistral on a Core failure.
-- To return to Mistral, quit and launch Bloop normally without `BLOOP_CORE_PORT`.
+- To return to Mistral, quit and launch Bloop normally without either Core variable.
 
 ## Files
 

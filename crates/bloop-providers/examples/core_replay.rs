@@ -51,7 +51,12 @@ async fn replay(port: NonZeroU16, samples: &[f32]) -> Result<(), ProviderError> 
         vocabulary: &vocabulary,
         sample_rate,
     };
-    let mut session = build_core_transcriber(port).start(options).await?;
+    let provider = if std::env::var("BLOOP_CORE_CORRECTION").as_deref() == Ok("1") {
+        bloop_providers::build_correcting_core_transcriber(port)
+    } else {
+        build_core_transcriber(port)
+    };
+    let mut session = provider.start(options).await?;
     let mut deadline = Instant::now();
     for chunk in AudioChunk::split(samples, sample_rate) {
         deadline += Duration::from_micros(chunk.as_bytes().len() as u64 * 1_000_000 / 32_000);

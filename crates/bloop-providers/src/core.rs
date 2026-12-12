@@ -16,6 +16,7 @@ use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, transport_error};
 
 pub(crate) struct Core {
     pub(crate) port: NonZeroU16,
+    pub(crate) correction: bool,
 }
 
 impl Transcriber for Core {
@@ -27,7 +28,7 @@ impl Transcriber for Core {
             if options.language != "fr" || options.sample_rate.get() != 16_000 {
                 return Err(ProviderError::InvalidResponse);
             }
-            let session = Session::open(self.port, options.vocabulary).await?;
+            let session = Session::open(self.port, options.vocabulary, self.correction).await?;
             Ok(Box::new(session) as Box<dyn TranscriptionSession>)
         })
     }
@@ -38,10 +39,15 @@ struct Session {
     ws: Socket,
     id: String,
     samples: u64,
+    correction: bool,
 }
 
 impl Session {
-    async fn open(port: NonZeroU16, vocabulary: &[String]) -> Result<Self, ProviderError> {
+    async fn open(
+        port: NonZeroU16,
+        vocabulary: &[String],
+        correction: bool,
+    ) -> Result<Self, ProviderError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = format!("bloop-{}", NEXT.fetch_add(1, Ordering::Relaxed));
         let url = format!("ws://127.0.0.1:{port}/v1/dictation");
@@ -50,7 +56,7 @@ impl Session {
             .max_frame_size(Some(MAX_MESSAGE_SIZE));
         let request = serde_json::json!({
             "op": "open", "id": id, "mode": "clean", "profile": "codex",
-            "correction": false, "dictionary": vocabulary,
+            "correction": correction, "dictionary": vocabulary,
             "first_preview_ms": 240, "preview_ms": 480,
         })
         .to_string();
@@ -63,13 +69,23 @@ impl Session {
         ws.send(Message::text(request))
             .await
             .map_err(transport_error)?;
-        let mut session = Self { ws, id, samples: 0 };
+        let mut session = Self {
+            ws,
+            id,
+            samples: 0,
+            correction,
+        };
         match session.read().await? {
             Event::Opened {
                 mode,
-                correction: false,
+                correction: enabled,
                 dictionary_size,
-            } if mode == "clean" && dictionary_size == vocabulary.len() => Ok(session),
+            } if mode == "clean"
+                && enabled == correction
+                && dictionary_size == vocabulary.len() =>
+            {
+                Ok(session)
+            }
             _ => Err(ProviderError::InvalidResponse),
         }
     }
@@ -134,15 +150,24 @@ impl TranscriptionSession for Session {
                     _ => return Err(ProviderError::InvalidResponse),
                 }
             };
-            let Event::Final { text } = self.read().await? else {
+            let Event::Final { text, status } = self.read().await? else {
                 return Err(ProviderError::InvalidResponse);
             };
-            if text != raw
+            let corrected = self.correction && status.as_deref() == Some("ok");
+            if status.as_deref() == Some("needs_review")
+                || (self.correction && status.is_none())
+                || (!corrected && text != raw)
+                || (corrected && (text.trim().is_empty() || raw.trim().is_empty()))
                 || !matches!(self.read().await?, Event::End { end } if end == self.samples)
             {
                 return Err(ProviderError::InvalidResponse);
             }
-            tracing::info!(samples = self.samples, "Core completed the dictation");
+            tracing::info!(
+                samples = self.samples,
+                corrected,
+                changed = text != raw,
+                "Core completed the dictation"
+            );
             Ok(Transcript::new(text))
         })
     }
@@ -173,6 +198,7 @@ enum Event {
     },
     Final {
         text: String,
+        status: Option<String>,
     },
     End {
         end: u64,

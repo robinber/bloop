@@ -84,7 +84,7 @@ ffmpeg -loglevel error -i sample.wav -ac 1 -ar 16000 -f s16le - |
   BLOOP_CORE_PORT=8765 cargo run --locked -q -p bloop-providers --example core_replay
 ```
 
-The example sends PCM in 100 ms chunks through the Bloop adapter. It reports sample and character counts, completion time, and matches for four sample terms. It never opens the app or reads your settings.
+The example sends PCM in 100 ms chunks through the Bloop adapter. Add `BLOOP_CORE_CORRECTION=1` alongside the port to test server proofreading. It reports sample and character counts, completion time, and matches for four sample terms. It never opens the app or reads your settings.
 
 ### Manual checks
 

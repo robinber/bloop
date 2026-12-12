@@ -28,7 +28,7 @@ The default language is French, and the built-in prompts are written for French.
 - Rust 1.99 or later. The workspace declares `rust-version = "1.99"`.
 - Xcode Command Line Tools, for the linker and `codesign`.
 - For the default provider, an internet connection and a Mistral API key. Transcription and correction use the same key.
-- For [Core mode](docs/SETUP.md#core-mode), a trusted Core server on a local port or through an SSH tunnel. This French mode uses no API key or chat model.
+- For [Core mode](docs/SETUP.md#core-mode), a trusted Core server on a local port or through an SSH tunnel. French dictation needs no API key. The server can also proofread the text.
 
 ## Installation
 

@@ -56,6 +56,18 @@ fn core_port(value: Option<&OsStr>) -> Result<Option<NonZeroU16>, &'static str> 
         .transpose()
 }
 
+fn core_proofreading(
+    port: Option<NonZeroU16>,
+    value: Option<&OsStr>,
+) -> Result<bool, &'static str> {
+    match (port, value) {
+        (_, None) => Ok(false),
+        (Some(_), Some(v)) if v == "0" => Ok(false),
+        (Some(_), Some(v)) if v == "1" => Ok(true),
+        _ => Err("BLOOP_CORE_CORRECTION requires BLOOP_CORE_PORT and a value of 0 or 1"),
+    }
+}
+
 fn main() -> ExitCode {
     let port = match core_port(std::env::var_os("BLOOP_CORE_PORT").as_deref()) {
         Ok(port) => port,
@@ -64,6 +76,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let proofreading =
+        match core_proofreading(port, std::env::var_os("BLOOP_CORE_CORRECTION").as_deref()) {
+            Ok(enabled) => enabled,
+            Err(message) => {
+                eprintln!("bloop: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("bloop: main does not run on the main thread");
         return ExitCode::FAILURE;
@@ -97,7 +117,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let hub = Rc::new(if let Some(port) = port {
-        Hub::start_core(paths, port)
+        Hub::start_core(paths, port, proofreading)
     } else {
         let defaults = prompts::default_lists(|id| workspace::app_name(id).is_some());
         Hub::start(paths, &Keychain, CORRECTION_LIMIT, defaults)
@@ -157,7 +177,18 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{OsStr, core_port};
+    use super::{OsStr, core_port, core_proofreading};
+
+    #[test]
+    fn proofreading_requires_an_explicit_local_port_and_opt_in() {
+        let port = core_port(Some(OsStr::new("8765"))).unwrap();
+        assert_eq!(core_proofreading(None, None), Ok(false));
+        assert_eq!(core_proofreading(port, None), Ok(false));
+        assert_eq!(core_proofreading(port, Some(OsStr::new("0"))), Ok(false));
+        assert_eq!(core_proofreading(port, Some(OsStr::new("1"))), Ok(true));
+        assert!(core_proofreading(None, Some(OsStr::new("1"))).is_err());
+        assert!(core_proofreading(port, Some(OsStr::new("yes"))).is_err());
+    }
 
     #[test]
     fn only_a_missing_core_port_selects_the_default_provider() {

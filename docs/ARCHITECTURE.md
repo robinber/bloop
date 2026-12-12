@@ -143,13 +143,13 @@ It applies the sample rate, the delay setting, the language, and the dictionary 
 
 The Core **speech server** is separate from the state machine in `bloop-core`.
 When `BLOOP_CORE_PORT` is set, `main` validates the port and selects `Hub::start_core` for the whole process.
-The hub reads no keys and creates no chat model. Settings refresh turns correction off in memory.
+The hub reads no keys and creates no chat model. Settings refresh turns cloud correction off in memory. The Core backend retains the startup choice of server proofreading.
 The hub uses the same dictionary and hold delay snapshots as the default mode. A language other than French fails the capture.
 
-The adapter opens a fresh WebSocket on IPv4 loopback. It sends a session identifier, the vocabulary, and a request for the clean Codex profile with correction off.
+The adapter opens a fresh WebSocket on IPv4 loopback. It sends a session identifier, the vocabulary, and a request for the clean Codex profile. It requests server correction only with `BLOOP_CORE_CORRECTION=1`.
 After the server acknowledges the mode, correction state, and term count, each audio chunk goes in a binary frame.
 The adapter drains previews and commits without inserting them. It checks each reply identifier.
-At completion, it requires a raw result with no review flag, an identical final result, and an end event whose sample count matches the audio sent.
+At completion, it requires a raw result with no review flag and an end event whose sample count matches the audio sent. Only an explicitly requested correction with status `ok` can change the text. A rejected correction can return the unchanged raw text. The adapter logs sample counts and two booleans for successful proofreading and text changes.
 A review, a stale reply, or an incomplete stream fails the session. A failed finish uses the same replay rule with Core.
 Dropping the session closes its socket. The adapter never sends audio to a different provider.
 The tests in `bloop-providers/src/core/tests.rs` use a local WebSocket peer.

@@ -251,7 +251,11 @@ pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, 
     let mut menu = Builder::default();
     status(&mut menu, facts, view);
     if view.core {
-        menu.status("Core · French · No chat");
+        menu.status(if view.proofreading {
+            "Core · French · Proofreading"
+        } else {
+            "Core · French · No chat"
+        });
     }
     menu.items.push(MenuItem::Separator);
     if let Ok(summary) = &view.settings {

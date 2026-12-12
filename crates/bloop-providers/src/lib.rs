@@ -116,7 +116,20 @@ impl Default for ChatConfig {
 /// Dropping the session closes its connection. No cloud provider is involved.
 #[must_use]
 pub fn build_core_transcriber(port: NonZeroU16) -> Box<dyn Transcriber> {
-    Box::new(core::Core { port })
+    Box::new(core::Core {
+        port,
+        correction: false,
+    })
+}
+
+/// Requests proofreading on the same trusted Core server as transcription.
+/// Only a successful correction may change the validated raw transcript.
+#[must_use]
+pub fn build_correcting_core_transcriber(port: NonZeroU16) -> Box<dyn Transcriber> {
+    Box::new(core::Core {
+        port,
+        correction: true,
+    })
 }
 
 /// Builds the transcriber that `config` selects. `key` is the API key of its provider.

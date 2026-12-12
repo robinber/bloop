@@ -47,6 +47,8 @@ pub(crate) struct Snapshot {
 pub(crate) struct View {
     /// This process uses the local Core connection and no chat provider.
     pub(crate) core: bool,
+    /// Proofreading happens inside the Core request, independent of cloud settings.
+    pub(crate) proofreading: bool,
     /// The values of valid settings, or why `config.toml` is invalid.
     pub(crate) settings: Result<Summary, settings::Invalid>,
     /// The selected prompt and why it is not available. It is `None` when the prompt is valid or the correction is off.
@@ -153,9 +155,10 @@ impl Hub {
     }
 
     /// The Core override has no key store and no chat model.
-    pub(crate) fn start_core(paths: Paths, port: NonZeroU16) -> Self {
-        Self::initialize(paths, Duration::ZERO, AppLists::new(), |_| {
-            Backend::Core(port)
+    pub(crate) fn start_core(paths: Paths, port: NonZeroU16, proofreading: bool) -> Self {
+        Self::initialize(paths, Duration::ZERO, AppLists::new(), |_| Backend::Core {
+            port,
+            proofreading,
         })
     }
 
@@ -246,7 +249,14 @@ impl Hub {
             Err(_) => AppLists::new(),
         };
         Some(View {
-            core: matches!(self.backend, Backend::Core(_)),
+            core: matches!(self.backend, Backend::Core { .. }),
+            proofreading: matches!(
+                self.backend,
+                Backend::Core {
+                    proofreading: true,
+                    ..
+                }
+            ),
             settings: match &state.settings {
                 Ok(settings) => Ok(Summary {
                     correction: settings.refine.enabled,
@@ -302,7 +312,7 @@ impl Hub {
     pub(crate) fn key_error(&self) -> Option<SecretError> {
         match &self.backend {
             Backend::Configured(keys) => keys.transcriber_error(),
-            Backend::Core(_) => None,
+            Backend::Core { .. } => None,
         }
     }
 
@@ -367,13 +377,16 @@ fn refuses_key(event: &Event) -> bool {
 /// Only the normal startup path can supply credentials to a provider.
 enum Backend {
     Configured(Keys),
-    Core(NonZeroU16),
+    Core {
+        port: NonZeroU16,
+        proofreading: bool,
+    },
 }
 
 impl Backend {
     /// Disable cloud prompts in memory without touching the user's settings.
     fn apply(&self, settings: &mut Result<Settings, settings::Invalid>) {
-        if let (Self::Core(_), Ok(settings)) = (self, settings) {
+        if let (Self::Core { .. }, Ok(settings)) = (self, settings) {
             settings.refine.enabled = false;
         }
     }
@@ -511,7 +524,9 @@ fn build(
         };
     };
     let keys = match backend {
-        Backend::Core(port) => return core_snapshot(settings, &state.vocabulary, *port),
+        Backend::Core { port, proofreading } => {
+            return core_snapshot(settings, &state.vocabulary, *port, *proofreading);
+        }
         Backend::Configured(keys) => keys,
     };
     let speech = match (&state.vocabulary, keys.get(settings.transcriber.account())) {
@@ -556,10 +571,15 @@ fn core_snapshot(
     settings: &Settings,
     vocabulary: &Result<Vec<String>, dictionary::Invalid>,
     port: NonZeroU16,
+    proofreading: bool,
 ) -> Snapshot {
     let speech = match vocabulary {
         Ok(words) if settings.dictation.language.as_str() == "fr" => Ok(Arc::new(Speech {
-            transcriber: build_core_transcriber(port),
+            transcriber: if proofreading {
+                bloop_providers::build_correcting_core_transcriber(port)
+            } else {
+                build_core_transcriber(port)
+            },
             correction: Err(NoCorrection::Off),
             language: "fr".to_owned(),
             vocabulary: words.clone(),
@@ -569,7 +589,8 @@ fn core_snapshot(
     };
     tracing::info!(
         error = speech.as_ref().err().map(tracing::field::debug),
-        "Core uses French dictation without chat"
+        proofreading,
+        "Core uses French dictation without cloud chat"
     );
     Snapshot {
         hold: settings.dictation.hold_ms.duration(),

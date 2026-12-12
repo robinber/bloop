@@ -666,12 +666,17 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
         "hub-core",
         "[refine]\nenabled = true\nprompt = \"absent\"\n",
     );
-    let hub = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap());
+    let hub = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap(), false);
     let first = current(&hub);
     assert_eq!(hub.key_error(), None);
     assert_eq!(no_correction(&first), Some(NoCorrection::Off));
     assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
     assert!(view(&hub).core);
+    assert!(!view(&hub).proofreading);
+    let corrected = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap(), true);
+    assert!(view(&corrected).proofreading);
+    assert!(corrected.inner.borrow().chat.is_none());
+    assert_eq!(no_correction(&current(&corrected)), Some(NoCorrection::Off));
     assert!(view(&hub).prompt.is_none());
 
     fs::write(dir.join("config.toml"), ON).unwrap();

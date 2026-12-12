@@ -42,6 +42,7 @@ fn summary(correction: bool) -> Summary {
 fn view() -> View {
     View {
         core: false,
+        proofreading: false,
         settings: Ok(summary(false)),
         prompt: None,
         routed: Vec::new(),
@@ -849,6 +850,18 @@ fn the_config_error_comes_before_the_dictionary_error() {
             opens("dictionary.toml: file too large", Action::OpenDictionary),
         ]
     );
+}
+
+#[test]
+fn core_proofreading_has_its_own_status_and_no_cloud_options() {
+    let (model, _) = model(&View {
+        core: true,
+        proofreading: true,
+        ..view()
+    });
+    let items = titles(&model.items);
+    assert!(items.contains(&"Core · French · Proofreading"));
+    assert!(!items.contains(&"Correct text"));
 }
 
 #[test]

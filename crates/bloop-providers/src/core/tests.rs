@@ -152,6 +152,65 @@ async fn review_missing_end_or_mismatched_sample_count_never_produces_a_transcri
 }
 
 #[tokio::test]
+async fn only_requested_successful_proofreading_can_change_the_text() {
+    for (enabled, status, text, accept) in [
+        (true, "ok", "Edited", true),
+        (false, "ok", "Edited", false),
+        (true, "unavailable", PRIVATE, true),
+        (true, "unavailable", "Edited", false),
+        (true, "ok", "", false),
+        (true, "needs_review", PRIVATE, false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
+        let provider = if enabled {
+            crate::build_correcting_core_transcriber(port)
+        } else {
+            build_core_transcriber(port)
+        };
+        let server = async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut peer = accept_async(tcp).await.unwrap();
+            let open = message(&mut peer).await;
+            assert_eq!(open["correction"], enabled);
+            let id = &open["id"];
+            emit(
+                &mut peer,
+                id,
+                json!({"kind":"opened","mode":"clean","correction":enabled,"dictionary_size":0}),
+            )
+            .await;
+            assert_eq!(message(&mut peer).await, json!({"op":"finish"}));
+            emit(
+                &mut peer,
+                id,
+                json!({"kind":"raw","needs_review":false,"text":PRIVATE}),
+            )
+            .await;
+            emit(
+                &mut peer,
+                id,
+                json!({"kind":"final","status":status,"text":text}),
+            )
+            .await;
+            emit(&mut peer, id, json!({"kind":"end","end":0})).await;
+        };
+        let client = async {
+            let session = provider.start(options(&[])).await.unwrap();
+            let result = session.finish().await;
+            if accept {
+                assert_eq!(result.unwrap().as_str(), text);
+            } else {
+                assert_eq!(result.unwrap_err(), ProviderError::InvalidResponse);
+            }
+        };
+        timeout(LIMIT, async { tokio::join!(client, server) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn dropping_a_session_cancels_the_connection() {
     let (transcriber, listener) = listen().await;
     let server = async {
