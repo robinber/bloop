@@ -5,12 +5,15 @@
 
 #![forbid(unsafe_code)]
 
+mod core;
 mod http;
 pub mod mistral;
+mod websocket;
 
 #[cfg(test)]
 mod test_log;
 
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -104,6 +107,16 @@ impl Default for ChatConfig {
     fn default() -> Self {
         Self::Mistral(mistral::ChatConfig::default())
     }
+}
+
+/// Builds the French Core transcriber for a trusted loopback port.
+///
+/// Each session uses a fresh WebSocket and the supplied vocabulary. The server
+/// must accept 16 kHz PCM and support the clean Codex profile without correction.
+/// Dropping the session closes its connection. No cloud provider is involved.
+#[must_use]
+pub fn build_core_transcriber(port: NonZeroU16) -> Box<dyn Transcriber> {
+    Box::new(core::Core { port })
 }
 
 /// Builds the transcriber that `config` selects. `key` is the API key of its provider.

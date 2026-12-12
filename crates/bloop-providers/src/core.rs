@@ -1,0 +1,203 @@
+//! Core streaming dictation over a local connection or an SSH tunnel.
+
+use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use bloop_core::domain::{AudioChunk, Transcript};
+use bloop_core::error::ProviderError;
+use bloop_core::ports::ai::{BoxFuture, Transcriber, TranscriptionOptions, TranscriptionSession};
+use futures_util::{FutureExt as _, SinkExt as _, StreamExt as _};
+use serde::Deserialize;
+use tokio_tungstenite::connect_async_with_config;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, transport_error};
+
+pub(crate) struct Core {
+    pub(crate) port: NonZeroU16,
+}
+
+impl Transcriber for Core {
+    fn start<'a>(
+        &'a self,
+        options: TranscriptionOptions<'a>,
+    ) -> BoxFuture<'a, Result<Box<dyn TranscriptionSession>, ProviderError>> {
+        Box::pin(async move {
+            if options.language != "fr" || options.sample_rate.get() != 16_000 {
+                return Err(ProviderError::InvalidResponse);
+            }
+            let session = Session::open(self.port, options.vocabulary).await?;
+            Ok(Box::new(session) as Box<dyn TranscriptionSession>)
+        })
+    }
+}
+
+/// One socket owns one dictation. Dropping it cancels any unfinished request.
+struct Session {
+    ws: Socket,
+    id: String,
+    samples: u64,
+}
+
+impl Session {
+    async fn open(port: NonZeroU16, vocabulary: &[String]) -> Result<Self, ProviderError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = format!("bloop-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let url = format!("ws://127.0.0.1:{port}/v1/dictation");
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE_SIZE))
+            .max_frame_size(Some(MAX_MESSAGE_SIZE));
+        let request = serde_json::json!({
+            "op": "open", "id": id, "mode": "clean", "profile": "codex",
+            "correction": false, "dictionary": vocabulary,
+            "first_preview_ms": 240, "preview_ms": 480,
+        })
+        .to_string();
+        if request.len() > 65_536 {
+            return Err(ProviderError::InvalidResponse);
+        }
+        let (mut ws, _) = connect_async_with_config(url, Some(config), true)
+            .await
+            .map_err(transport_error)?;
+        ws.send(Message::text(request))
+            .await
+            .map_err(transport_error)?;
+        let mut session = Self { ws, id, samples: 0 };
+        match session.read().await? {
+            Event::Opened {
+                mode,
+                correction: false,
+                dictionary_size,
+            } if mode == "clean" && dictionary_size == vocabulary.len() => Ok(session),
+            _ => Err(ProviderError::InvalidResponse),
+        }
+    }
+
+    async fn read(&mut self) -> Result<Event, ProviderError> {
+        loop {
+            if let Some(event) = decode(self.ws.next().await, &self.id)? {
+                return Ok(event);
+            }
+        }
+    }
+
+    /// Keep up with partials and detect a failed connection during recording.
+    fn drain(&mut self) -> Result<(), ProviderError> {
+        for _ in 0..DRAIN_LIMIT {
+            let Some(item) = self.ws.next().now_or_never() else {
+                break;
+            };
+            match decode(item, &self.id)? {
+                None | Some(Event::Preview | Event::Commit) => {}
+                _ => return Err(ProviderError::InvalidResponse),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TranscriptionSession for Session {
+    fn send_audio<'a>(
+        &'a mut self,
+        chunk: &'a AudioChunk,
+    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        Box::pin(async move {
+            self.drain()?;
+            let pcm = chunk.as_bytes();
+            if pcm.len() > 32_768 {
+                return Err(ProviderError::InvalidResponse);
+            }
+            self.ws
+                .send(Message::binary(pcm.to_vec()))
+                .await
+                .map_err(transport_error)?;
+            self.samples += (pcm.len() / 2) as u64;
+            Ok(())
+        })
+    }
+
+    fn finish(mut self: Box<Self>) -> BoxFuture<'static, Result<Transcript, ProviderError>> {
+        Box::pin(async move {
+            self.ws
+                .send(Message::text(r#"{"op":"finish"}"#))
+                .await
+                .map_err(transport_error)?;
+            // A review event, a missing segment or a partial reply must never reach paste.
+            let raw = loop {
+                match self.read().await? {
+                    Event::Preview | Event::Commit => {}
+                    Event::Raw {
+                        needs_review: false,
+                        text,
+                    } => break text,
+                    _ => return Err(ProviderError::InvalidResponse),
+                }
+            };
+            let Event::Final { text } = self.read().await? else {
+                return Err(ProviderError::InvalidResponse);
+            };
+            if text != raw
+                || !matches!(self.read().await?, Event::End { end } if end == self.samples)
+            {
+                return Err(ProviderError::InvalidResponse);
+            }
+            tracing::info!(samples = self.samples, "Core completed the dictation");
+            Ok(Transcript::new(text))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    id: String,
+    #[serde(flatten)]
+    event: Event,
+}
+
+/// Unsupported events, including error and review, fail the session.
+/// Never derive Debug here. The service supplies arbitrary text.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Event {
+    Opened {
+        mode: String,
+        correction: bool,
+        dictionary_size: usize,
+    },
+    Preview,
+    Commit,
+    Raw {
+        needs_review: bool,
+        text: String,
+    },
+    Final {
+        text: String,
+    },
+    End {
+        end: u64,
+    },
+}
+
+fn decode(
+    item: Option<Result<Message, WsError>>,
+    id: &str,
+) -> Result<Option<Event>, ProviderError> {
+    match item {
+        Some(Ok(Message::Text(text))) => {
+            let reply: Reply =
+                serde_json::from_str(&text).map_err(|_| ProviderError::InvalidResponse)?;
+            if reply.id != id {
+                return Err(ProviderError::InvalidResponse);
+            }
+            Ok(Some(reply.event))
+        }
+        Some(Ok(Message::Ping(_) | Message::Pong(_))) => Ok(None),
+        Some(Ok(Message::Binary(_) | Message::Frame(_))) => Err(ProviderError::InvalidResponse),
+        Some(Ok(Message::Close(_))) | None => Err(ProviderError::Network),
+        Some(Err(error)) => Err(transport_error(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

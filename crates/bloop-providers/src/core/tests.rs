@@ -1,0 +1,190 @@
+use std::num::{NonZeroU16, NonZeroU32};
+use std::time::Duration;
+
+use bloop_core::domain::AudioChunk;
+use bloop_core::error::ProviderError;
+use bloop_core::ports::ai::{Transcriber, TranscriptionOptions};
+use futures_util::{SinkExt as _, StreamExt as _};
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{WebSocketStream, accept_async};
+use tracing::instrument::WithSubscriber as _;
+
+use super::decode;
+use crate::build_core_transcriber;
+use crate::test_log::{Log, install_fallback};
+
+const RATE: NonZeroU32 = NonZeroU32::new(16_000).unwrap();
+const PRIVATE: &str = "private-core-sentinel";
+const LIMIT: Duration = Duration::from_secs(3);
+
+type Peer = WebSocketStream<TcpStream>;
+
+fn options(vocabulary: &[String]) -> TranscriptionOptions<'_> {
+    TranscriptionOptions {
+        language: "fr",
+        vocabulary,
+        sample_rate: RATE,
+    }
+}
+
+async fn listen() -> (Box<dyn Transcriber>, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
+    (build_core_transcriber(port), listener)
+}
+
+async fn message(peer: &mut Peer) -> Value {
+    let msg = peer.next().await.unwrap().unwrap();
+    serde_json::from_str(msg.to_text().unwrap()).unwrap()
+}
+
+async fn emit(peer: &mut Peer, id: &Value, mut event: Value) {
+    event["id"] = id.clone();
+    peer.send(Message::text(event.to_string())).await.unwrap();
+}
+
+async fn open(listener: TcpListener, vocabulary: &[&str]) -> (Peer, Value) {
+    let (tcp, _) = listener.accept().await.unwrap();
+    let mut peer = accept_async(tcp).await.unwrap();
+    let request = message(&mut peer).await;
+    let id = request["id"].clone();
+    assert!(id.as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(
+        request,
+        json!({
+            "op":"open","id":id,"mode":"clean","profile":"codex","correction":false,
+            "dictionary":vocabulary, "first_preview_ms":240,"preview_ms":480,
+        })
+    );
+    emit(
+        &mut peer,
+        &id,
+        json!({
+            "kind":"opened","mode":"clean","correction":false,"dictionary_size":vocabulary.len()
+        }),
+    )
+    .await;
+    (peer, id)
+}
+
+#[tokio::test]
+async fn ordered_pcm_and_dictionary_reach_core_and_only_complete_text_returns() {
+    install_fallback();
+    let log = Log::default();
+    let (transcriber, listener) = listen().await;
+    let server = async {
+        let (mut peer, id) = open(listener, &[PRIVATE, "Tokio"]).await;
+        for (index, chunk) in AudioChunk::split(&[0.5; 1700], RATE).enumerate() {
+            let frame = peer.next().await.unwrap().unwrap();
+            assert!(frame.is_binary());
+            assert_eq!(frame.into_data().as_ref(), chunk.as_bytes());
+            let kind = if index == 0 { "preview" } else { "commit" };
+            emit(&mut peer, &id, json!({"kind":kind,"text":"partial"})).await;
+        }
+        assert_eq!(message(&mut peer).await, json!({"op":"finish"}));
+        emit(
+            &mut peer,
+            &id,
+            json!({"kind":"raw","needs_review":false,"text":PRIVATE}),
+        )
+        .await;
+        emit(&mut peer, &id, json!({"kind":"final","text":PRIVATE})).await;
+        emit(&mut peer, &id, json!({"kind":"end","end":1700})).await;
+    };
+    let client = async {
+        let mut session = transcriber
+            .start(options(&[PRIVATE.to_owned(), "Tokio".to_owned()]))
+            .await
+            .unwrap();
+        for chunk in AudioChunk::split(&[0.5; 1700], RATE) {
+            session.send_audio(&chunk).await.unwrap();
+        }
+        assert_eq!(session.finish().await.unwrap().as_str(), PRIVATE);
+    };
+    timeout(LIMIT, async {
+        tokio::join!(client.with_subscriber(log.clone()), server)
+    })
+    .await
+    .unwrap();
+    assert!(log.text().contains("Core completed"));
+    assert!(!log.text().contains(PRIVATE));
+}
+
+#[tokio::test]
+async fn review_missing_end_or_mismatched_sample_count_never_produces_a_transcript() {
+    for (review, end) in [(true, Some(0)), (false, Some(1)), (false, None)] {
+        let (transcriber, listener) = listen().await;
+        let server = async {
+            let (mut peer, id) = open(listener, &[]).await;
+            assert_eq!(message(&mut peer).await, json!({"op":"finish"}));
+            emit(
+                &mut peer,
+                &id,
+                json!({"kind":"raw","text":"incomplete","needs_review":review}),
+            )
+            .await;
+            if !review {
+                emit(&mut peer, &id, json!({"kind":"final","text":"incomplete"})).await;
+                if let Some(end) = end {
+                    emit(&mut peer, &id, json!({"kind":"end","end":end})).await;
+                }
+            }
+        };
+        let client = async {
+            let session = transcriber.start(options(&[])).await.unwrap();
+            let error = session.finish().await.unwrap_err();
+            assert_eq!(
+                error,
+                if end.is_some() {
+                    ProviderError::InvalidResponse
+                } else {
+                    ProviderError::Network
+                }
+            );
+        };
+        timeout(LIMIT, async { tokio::join!(client, server) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_session_cancels_the_connection() {
+    let (transcriber, listener) = listen().await;
+    let server = async {
+        let (mut peer, _) = open(listener, &[]).await;
+        assert!(matches!(
+            peer.next().await,
+            None | Some(Err(_) | Ok(Message::Close(_)))
+        ));
+    };
+    let client = async {
+        drop(transcriber.start(options(&[])).await.unwrap());
+    };
+    timeout(LIMIT, async { tokio::join!(client, server) })
+        .await
+        .unwrap();
+}
+
+#[test]
+fn rejects_stale_review_and_error_events_without_logging_provider_text() {
+    install_fallback();
+    let log = Log::default();
+    let _guard = tracing::subscriber::set_default(log.clone());
+    for event in [
+        json!({"kind":"preview","id":"other","text":PRIVATE}),
+        json!({"kind":"review","id":"this","text":PRIVATE}),
+        json!({"kind":"error","id":null,"message":PRIVATE}),
+        json!({"kind":PRIVATE,"id":"this"}),
+    ] {
+        let message = Message::text(event.to_string());
+        assert!(matches!(
+            decode(Some(Ok(message)), "this"),
+            Err(ProviderError::InvalidResponse)
+        ));
+    }
+    assert!(!log.text().contains(PRIVATE));
+}

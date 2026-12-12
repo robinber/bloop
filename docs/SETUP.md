@@ -3,6 +3,29 @@
 This guide describes the files, the Keychain item, the permissions, and the log of Bloop, and what to do when a dictation fails.
 The [README](../README.md#installation) covers the installation.
 
+## Core mode
+
+Use this option with a trusted Core server. For a remote server, run a tunnel in a separate terminal. Replace `spark` with your SSH host.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 spark
+```
+
+Quit any running copy of Bloop. From the repository root, start the rebuilt bundle with the local port.
+
+```sh
+BLOOP_CORE_PORT=8765 target/release/Bloop.app/Contents/MacOS/Bloop
+```
+
+Check for **Core · French · No chat** in the status menu before you dictate. The menu identifies the selected provider. It does not check the connection.
+
+- Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The port accepts a number from 1 to 65535. An invalid value stops startup.
+- Use `language = "fr"` or leave the default. Core uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
+- The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
+- Bloop skips Keychain and chat correction even when `[refine] enabled` is true. It hides **Correct text**, **Prompt**, and **Model**. Your settings file stays in place and must still be valid.
+- Red bars can mean the server is busy, the tunnel is down, the language is unsupported, or Core asked for review. Bloop never sends the audio to Mistral on a Core failure.
+- To return to Mistral, quit and launch Bloop normally without `BLOOP_CORE_PORT`.
+
 ## Files
 
 Bloop keeps its files in `~/Library/Application Support/Bloop/`:
@@ -32,7 +55,7 @@ Each key of `config.toml` is optional. A missing key has its default value. Each
 | `schema` | `1` | Only `1`. |
 | `[dictation] hold_ms` | `220` | The hold time of the dictation key before the recording starts, from 100 to 1000 ms. The **Hold delay** submenu lists 150, 220, 300, and 400 ms. Another value of the file shows at the end of the list. |
 | `[dictation] language` | `"fr"` | The language of the dictation: two lowercase ASCII letters. Bloop sends it to the speech provider. |
-| `[transcriber] provider` | `"mistral"` | The speech provider. The key is required when the table exists. `mistral` is the only provider. |
+| `[transcriber] provider` | `"mistral"` | The speech provider. The table requires `provider = "mistral"`. Core mode overrides the table at startup. |
 | `[transcriber] model` | `"voxtral-mini-transcribe-realtime-3-0"` | The realtime transcription model. 1 to 255 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, and `-`, because the model goes into the connection URL. |
 | `[transcriber] target_streaming_delay_ms` | `480` | The balance between delay and accuracy, in milliseconds. Bloop sends the value to the provider without a local range check. |
 | `[chat] provider` | `"mistral"` | The correction provider. The key is required when the table exists. |
@@ -164,7 +187,7 @@ Select the line to open the file.
 
 ## API key
 
-Bloop reads the API key from the login keychain as a generic password with the service `bloop` and the account `mistral`. The [README](../README.md#store-the-api-key) gives the `security` command.
+In the default mode, Bloop reads the API key from the login keychain as a generic password with the service `bloop` and the account `mistral`. The [README](../README.md#store-the-api-key) gives the `security` command.
 Transcription and correction use the same key.
 
 Bloop reads the key one time at start, because a Keychain read can wait for a dialog. After you add or change the key, quit and open Bloop again.

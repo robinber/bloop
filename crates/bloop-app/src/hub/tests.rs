@@ -659,3 +659,38 @@ fn set_writes_each_change_and_the_next_snapshot_uses_it() {
     assert!(!Arc::ptr_eq(&model, &chat_model(&hub)));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
+    let dir = folder(
+        "hub-core",
+        "[refine]\nenabled = true\nprompt = \"absent\"\n",
+    );
+    let hub = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap());
+    let first = current(&hub);
+    assert_eq!(hub.key_error(), None);
+    assert_eq!(no_correction(&first), Some(NoCorrection::Off));
+    assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
+    assert!(view(&hub).core);
+    assert!(view(&hub).prompt.is_none());
+
+    fs::write(dir.join("config.toml"), ON).unwrap();
+    fs::write(
+        dir.join("dictionary.toml"),
+        "[[entry]]\nwritten = \"Tokio\"\n",
+    )
+    .unwrap();
+    let next = current(&hub);
+    assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
+    assert_eq!(speech(&next).vocabulary, ["Tokio"]);
+    assert_eq!(no_correction(&next), Some(NoCorrection::Off));
+    assert!(hub.inner.borrow().chat.is_none());
+    assert_eq!(fs::read_to_string(dir.join("config.toml")).unwrap(), ON);
+
+    fs::write(dir.join("config.toml"), "[dictation]\nlanguage = \"en\"\n").unwrap();
+    assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
+    fs::write(dir.join("config.toml"), ON).unwrap();
+    fs::write(dir.join("dictionary.toml"), "[[entry]]").unwrap();
+    assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
+    fs::remove_dir_all(&dir).unwrap();
+}

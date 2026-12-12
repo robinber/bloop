@@ -250,17 +250,22 @@ impl MenuSource for AppMenu {
 pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, Vec<Action>) {
     let mut menu = Builder::default();
     status(&mut menu, facts, view);
+    if view.core {
+        menu.status("Core · French · No chat");
+    }
     menu.items.push(MenuItem::Separator);
     if let Ok(summary) = &view.settings {
-        menu.toggle("Correct text", Action::ToggleCorrection, summary.correction);
-        prompt_menu(&mut menu, view, &summary.prompt, apps);
-        menu.choice(
-            "Model",
-            &summary.models,
-            &summary.model,
-            Clone::clone,
-            Action::Model,
-        );
+        if !view.core {
+            menu.toggle("Correct text", Action::ToggleCorrection, summary.correction);
+            prompt_menu(&mut menu, view, &summary.prompt, apps);
+            menu.choice(
+                "Model",
+                &summary.models,
+                &summary.model,
+                Clone::clone,
+                Action::Model,
+            );
+        }
         let holds: Vec<HoldMs> = HOLDS
             .into_iter()
             .filter_map(|ms| HoldMs::try_from(ms).ok())

@@ -16,6 +16,7 @@
 //! The log contains file names, error kinds, lines, and nonsecret values. It never contains file content or prompt text.
 
 use std::cell::{Cell, RefCell};
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use bloop_core::error::{AppError, ProviderError, SecretError};
 use bloop_core::ports::ai::ChatModel;
 use bloop_core::ports::platform::SecretStore;
 use bloop_core::session::Event;
-use bloop_providers::{ChatConfig, build_chat_model, build_transcriber};
+use bloop_providers::{ChatConfig, build_chat_model, build_core_transcriber, build_transcriber};
 use secrecy::SecretString;
 
 use crate::dictionary;
@@ -44,6 +45,8 @@ pub(crate) struct Snapshot {
 
 /// The state of the settings files for the status menu. It contains no file content.
 pub(crate) struct View {
+    /// This process uses the local Core connection and no chat provider.
+    pub(crate) core: bool,
     /// The values of valid settings, or why `config.toml` is invalid.
     pub(crate) settings: Result<Summary, settings::Invalid>,
     /// The selected prompt and why it is not available. It is `None` when the prompt is valid or the correction is off.
@@ -78,8 +81,8 @@ pub(crate) struct Summary {
 /// Owns the settings state on the main thread. All its methods take `&self`, so that the owners share it as `Rc<Hub>`.
 pub(crate) struct Hub {
     paths: Paths,
-    /// The API keys of the start settings. They do not change until the next start.
-    keys: Keys,
+    /// The provider choice stays fixed across file edits and retries.
+    backend: Backend,
     /// The time limit of each correction request.
     limit: Duration,
     /// The application lists while `config.toml` has no `[refine.apps]` table.
@@ -144,14 +147,33 @@ impl Hub {
         limit: Duration,
         defaults: AppLists,
     ) -> Self {
+        Self::initialize(paths, limit, defaults, |settings| {
+            Backend::Configured(Keys::read(settings, secrets))
+        })
+    }
+
+    /// The Core override has no key store and no chat model.
+    pub(crate) fn start_core(paths: Paths, port: NonZeroU16) -> Self {
+        Self::initialize(paths, Duration::ZERO, AppLists::new(), |_| {
+            Backend::Core(port)
+        })
+    }
+
+    fn initialize(
+        paths: Paths,
+        limit: Duration,
+        defaults: AppLists,
+        select: impl FnOnce(&Settings) -> Backend,
+    ) -> Self {
         settings::prepare(&paths);
         let config = files::read_bounded(&paths.config, settings::LIMIT);
         let dictionary = files::read_bounded(&paths.dictionary, dictionary::LIMIT);
-        let settings = parse_settings(&config);
-        let keys = match &settings {
-            Ok(settings) => Keys::read(settings, secrets),
-            Err(_) => Keys::read(&Settings::default(), secrets),
+        let mut settings = parse_settings(&config);
+        let backend = match &settings {
+            Ok(settings) => select(settings),
+            Err(_) => select(&Settings::default()),
         };
+        backend.apply(&mut settings);
         let state = State {
             prompt: read_prompt(&settings, &paths.prompts, &defaults, None)
                 .map(|(_, prompt)| prompt),
@@ -159,7 +181,7 @@ impl Hub {
             vocabulary: parse_dictionary(&dictionary),
         };
         let mut chat = None;
-        let snapshot = Rc::new(build(&state, &mut chat, &keys, limit));
+        let snapshot = Rc::new(build(&state, &mut chat, &backend, limit));
         let inner = Inner {
             config,
             dictionary,
@@ -169,7 +191,7 @@ impl Hub {
         };
         Self {
             paths,
-            keys,
+            backend,
             limit,
             defaults,
             key_refused: Cell::new(false),
@@ -187,7 +209,7 @@ impl Hub {
             tracing::error!("the settings hub is already in use, the refresh does not occur");
             return None;
         };
-        let route = inner.refresh(&self.paths, &self.keys, self.limit, &self.defaults, app);
+        let route = inner.refresh(&self.paths, &self.backend, self.limit, &self.defaults, app);
         if let (Some(route), Some((name, _))) = (route, &inner.state.prompt) {
             tracing::info!(
                 prompt = name.as_str(),
@@ -207,7 +229,7 @@ impl Hub {
             tracing::error!("the settings hub is already in use, the menu shows its last state");
             return None;
         };
-        inner.refresh(&self.paths, &self.keys, self.limit, &self.defaults, None);
+        inner.refresh(&self.paths, &self.backend, self.limit, &self.defaults, None);
         let state = &inner.state;
         let prompt = match &state.prompt {
             Some((name, Err(error))) => Some((name.clone(), *error)),
@@ -224,6 +246,7 @@ impl Hub {
             Err(_) => AppLists::new(),
         };
         Some(View {
+            core: matches!(self.backend, Backend::Core(_)),
             settings: match &state.settings {
                 Ok(settings) => Ok(Summary {
                     correction: settings.refine.enabled,
@@ -247,7 +270,8 @@ impl Hub {
     /// Without a key at start, the status menu shows the missing key instead.
     pub(crate) fn note(&self, event: &Event) {
         if refuses_key(event)
-            && self.keys.transcriber_error().is_none()
+            && matches!(self.backend, Backend::Configured(_))
+            && self.key_error().is_none()
             && !self.key_refused.replace(true)
         {
             tracing::warn!(
@@ -266,7 +290,7 @@ impl Hub {
             tracing::error!("the settings hub is already in use, the refresh does not occur");
             return;
         };
-        inner.refresh(&self.paths, &self.keys, self.limit, &self.defaults, None);
+        inner.refresh(&self.paths, &self.backend, self.limit, &self.defaults, None);
     }
 
     /// Returns the paths of the settings folder, for the file links of the status menu.
@@ -276,7 +300,10 @@ impl Hub {
 
     /// Returns the error of the transcription API key that `start` read, for the status menu.
     pub(crate) fn key_error(&self) -> Option<SecretError> {
-        self.keys.transcriber_error()
+        match &self.backend {
+            Backend::Configured(keys) => keys.transcriber_error(),
+            Backend::Core(_) => None,
+        }
     }
 
     /// Returns `true` when the settings are valid and the correction is on, for the status menu.
@@ -299,7 +326,7 @@ impl Inner {
     fn refresh(
         &mut self,
         paths: &Paths,
-        keys: &Keys,
+        backend: &Backend,
         limit: Duration,
         defaults: &AppLists,
         app: Option<&str>,
@@ -310,6 +337,7 @@ impl Inner {
         let dictionary_changed = dictionary != self.dictionary;
         if config_changed {
             self.state.settings = parse_settings(&config);
+            backend.apply(&mut self.state.settings);
             self.config = config;
         }
         if dictionary_changed {
@@ -320,7 +348,7 @@ impl Inner {
             read_prompt(&self.state.settings, &paths.prompts, defaults, app).unzip();
         if config_changed || dictionary_changed || prompt != self.state.prompt {
             self.state.prompt = prompt;
-            self.snapshot = Rc::new(build(&self.state, &mut self.chat, keys, limit));
+            self.snapshot = Rc::new(build(&self.state, &mut self.chat, backend, limit));
         }
         route
     }
@@ -334,6 +362,21 @@ fn refuses_key(event: &Event) -> bool {
         Event::CaptureFailed(_, AppError::Provider(ProviderError::Unauthorized))
             | Event::WorkFailed(_, AppError::Provider(ProviderError::Unauthorized))
     )
+}
+
+/// Only the normal startup path can supply credentials to a provider.
+enum Backend {
+    Configured(Keys),
+    Core(NonZeroU16),
+}
+
+impl Backend {
+    /// Disable cloud prompts in memory without touching the user's settings.
+    fn apply(&self, settings: &mut Result<Settings, settings::Invalid>) {
+        if let (Self::Core(_), Ok(settings)) = (self, settings) {
+            settings.refine.enabled = false;
+        }
+    }
 }
 
 /// The API keys that `Hub::start` read: the key of the transcription account,
@@ -455,7 +498,7 @@ fn routed_errors(
 fn build(
     state: &State,
     chat: &mut Option<(ChatConfig, Arc<dyn ChatModel>)>,
-    keys: &Keys,
+    backend: &Backend,
     limit: Duration,
 ) -> Snapshot {
     let Ok(settings) = &state.settings else {
@@ -466,6 +509,10 @@ fn build(
             hold: HoldMs::default().duration(),
             speech: Err(AppError::InvalidSettings),
         };
+    };
+    let keys = match backend {
+        Backend::Core(port) => return core_snapshot(settings, &state.vocabulary, *port),
+        Backend::Configured(keys) => keys,
     };
     let speech = match (&state.vocabulary, keys.get(settings.transcriber.account())) {
         (Err(_), _) => Err(AppError::InvalidSettings),
@@ -498,6 +545,31 @@ fn build(
         source = prompt.map(|prompt| tracing::field::debug(prompt.source)),
         error = speech.as_ref().err().map(tracing::field::debug),
         "the new settings snapshot is ready"
+    );
+    Snapshot {
+        hold: settings.dictation.hold_ms.duration(),
+        speech,
+    }
+}
+
+fn core_snapshot(
+    settings: &Settings,
+    vocabulary: &Result<Vec<String>, dictionary::Invalid>,
+    port: NonZeroU16,
+) -> Snapshot {
+    let speech = match vocabulary {
+        Ok(words) if settings.dictation.language.as_str() == "fr" => Ok(Arc::new(Speech {
+            transcriber: build_core_transcriber(port),
+            correction: Err(NoCorrection::Off),
+            language: "fr".to_owned(),
+            vocabulary: words.clone(),
+            limits: Limits::default(),
+        })),
+        _ => Err(AppError::InvalidSettings),
+    };
+    tracing::info!(
+        error = speech.as_ref().err().map(tracing::field::debug),
+        "Core uses French dictation without chat"
     );
     Snapshot {
         hold: settings.dictation.hold_ms.duration(),

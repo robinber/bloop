@@ -41,6 +41,7 @@ fn summary(correction: bool) -> Summary {
 
 fn view() -> View {
     View {
+        core: false,
         settings: Ok(summary(false)),
         prompt: None,
         routed: Vec::new(),
@@ -848,4 +849,19 @@ fn the_config_error_comes_before_the_dictionary_error() {
             opens("dictionary.toml: file too large", Action::OpenDictionary),
         ]
     );
+}
+
+#[test]
+fn core_mode_identifies_the_provider_and_hides_cloud_options() {
+    let (model, _) = model(&View {
+        core: true,
+        ..view()
+    });
+    let items = titles(&model.items);
+    assert!(items.contains(&"Core · French · No chat"));
+    assert!(items.contains(&"Hold delay"));
+    assert!(items.contains(&"Open dictionary…"));
+    for label in ["Correct text", "Prompt", "Model"] {
+        assert!(!items.contains(&label));
+    }
 }

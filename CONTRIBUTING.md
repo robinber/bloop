@@ -74,6 +74,18 @@ Outside tests, it denies `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`
 - Clipboard tests use a pasteboard with a unique name, never the general clipboard.
 - Never edit, delete, ignore, or weaken a test to get a green run. When a test disagrees with the intended behavior, stop and report it.
 
+### Core adapter check
+
+For a live check, start a trusted [Core server or tunnel](docs/SETUP.md#core-mode).
+Use a synthetic clip of up to 30 seconds. This command requires FFmpeg.
+
+```sh
+ffmpeg -loglevel error -i sample.wav -ac 1 -ar 16000 -f s16le - |
+  BLOOP_CORE_PORT=8765 cargo run --locked -q -p bloop-providers --example core_replay
+```
+
+The example sends PCM in 100 ms chunks through the Bloop adapter. It reports sample and character counts, completion time, and matches for four sample terms. It never opens the app or reads your settings.
+
 ### Manual checks
 
 No test covers the real permissions, microphone, network, or AppKit behavior. After a change to one of these surfaces, check on a Mac:
