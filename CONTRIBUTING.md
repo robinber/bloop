@@ -61,7 +61,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The workspace has no CI. The lint floor is in `[workspace.lints]` of `Cargo.toml`: the rust-strict starter policy plus `raw_borrows_via_references`. Every crate inherits it with `[lints] workspace = true`.
+The workspace has no CI. The lint floor is in `[workspace.lints]` of `Cargo.toml`: the rust-strict starter policy plus `raw_borrows_via_references` and `rust_2018_idioms`. Every crate inherits it with `[lints] workspace = true`.
 Outside tests, it denies `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, and `dbg!`. `clippy.toml` allows them in tests.
 `rustfmt.toml` sets `style_edition = "2024"`. The toolchain is stable, without `rust-toolchain.toml`.
 

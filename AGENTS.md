@@ -33,7 +33,8 @@ The workspace manifests are the source of truth. When they change, update this s
 - Platform: macOS on arm64 only. Do not infer support for other targets.
 - Features: no package declares a Cargo feature.
 - Lint floor: the rust-strict starter policy (`references/project-setup.md`, section 3) in `[workspace.lints]`,
-  plus `raw_borrows_via_references`. Every member inherits it with `[lints] workspace = true`. Do not weaken it.
+  plus `raw_borrows_via_references` and `rust_2018_idioms`. Every member inherits it with `[lints] workspace = true`.
+  Do not weaken it.
 - Formatting: `rustfmt.toml` with `style_edition = "2024"`. `clippy.toml` allows `unwrap`, `expect`, `panic`, and `dbg` in tests only.
 - Gates before each commit:
   - `cargo fmt --all --check`
