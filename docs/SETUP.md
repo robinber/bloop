@@ -74,8 +74,8 @@ The correction sends a prompt to the chat model as its system message, and the t
 
 | Prompt | Use |
 | --- | --- |
-| `natural-light` | The default prompt, for everyday text. It rewrites the dictation in clean written French: it removes hesitations, oral fillers, and stutters, applies spoken corrections, writes full negations, corrects the grammar, and rephrases clumsy sentences. It keeps every idea in its order, the opinions and the certainty of the speaker, the names, the numbers, and the register. |
-| `code` | Technical dictation, for example to a coding agent or a terminal. It applies the same rewrite, writes technical terms in their usual form, and writes a spoken symbol as the symbol. |
+| `natural-light` | The default prompt, for everyday text. It rewrites the dictation in clean written French: it removes hesitations, oral fillers, and stutters, applies spoken corrections, writes full negations, corrects the grammar, rephrases clumsy sentences, and replaces spoken turns of phrase with simple written forms. A question stays a separate question. It keeps every idea in its order, the opinions and the certainty of the speaker, the names, the numbers, and the register. |
+| `code` | Technical dictation, for example to a coding agent or a terminal. It applies the same rewrite but keeps more spoken turns of phrase, writes technical terms in their usual form, and writes a spoken symbol as the symbol. |
 
 Both prompts write a short dictation on one line. In a long dictation, they start a new paragraph for each new subject, with one empty line between two paragraphs.
 A program in a terminal that does not support bracketed paste reads each line break of a pasted text as the Return key.
