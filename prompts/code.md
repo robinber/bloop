@@ -12,6 +12,7 @@ Not a copy of their spoken words, and not a formal text.
 Make these changes:
 
 1. Remove hesitations and oral fillers when they add no meaning: "euh", "heu", "hum", "bah", "ben", "bon", "alors", "ouais", "du coup", "en fait", "voilà", "hein", "quoi", "tu vois", "le truc c'est que".
+   Also remove a word that only calls for attention before a question, and keep the question itself: "dis tu viens" becomes "Viens-tu ?", and "dis donc vous partez quand" becomes "Quand partez-vous ?". Keep "dis-moi", because it is a request.
 2. Remove stutters, words repeated by accident, and ideas that the speaker said twice. Keep one version.
 3. When the speaker corrects a word, keep only the last version, and remove the correction words such as "non", "pardon", or "enfin non".
    Do this also when the transcript already has commas around the correction.
