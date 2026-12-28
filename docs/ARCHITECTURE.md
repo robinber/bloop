@@ -1,6 +1,6 @@
 # Architecture
 
-Bloop is a personal macOS dictation app. It uses Rust, native AppKit, and direct connections to the Mistral API.
+Bloop is a personal macOS dictation app. It uses Rust, native AppKit, and a direct connection to Mistral by default. The settings can select a Lexis speech server instead.
 The interface is a menu bar item and a small indicator, the orb. There is no window, no web view, and no application server.
 
 This document describes the crates, the runtime, the invariants, and the limits of the current implementation.
@@ -50,7 +50,7 @@ For each invariant, it names the component that enforces it and the tests that c
 | --- | --- |
 | `bloop-core` | `domain`: audio and text types; `session`: events, commands, and job order; `ports/ai` and `ports/platform`: the traits; `error`: typed failures; `pipeline`: ordered text steps; `steps/`: `LlmRefine`, `Typography`, `Trim`; `dictionary`: entries and written forms |
 | `bloop-audio` | `capture`: the microphone stream; `device`: the input device choice; `buffer`: the bounded sample queue; `convert`: the conversion to 16 kHz |
-| `bloop-providers` | `lib`: provider settings and constructors; `http`: the shared HTTP client; `mistral/`: settings, `transcribe` over WebSocket, and `chat` over HTTP |
+| `bloop-providers` | `lib`: provider settings and constructors; `http`: the shared HTTP client; `mistral/`: settings, `transcribe` over WebSocket, and `chat` over HTTP. `core` handles the WebSocket dictation with a Lexis server. `websocket` holds shared limits and error mapping. |
 | `bloop-macos` | `app`: the AppKit run loop; `events` and `scheduler`: the main queue; `keys`: the event tap; `sleep`: the sleep observer; `paste` and `paste/clipboard`: the target check and the clipboard transaction; `orb/`: the indicator and the card; `menu`: the AppKit menu renderer; `keychain`: the API keys; `permissions`: checks and System Settings links; `workspace`: file and folder opening, the frontmost and the open applications, the application names, and the application panel |
 | `bloop-app` | `main`: construction; `driver`: command execution and generation resources; `worker`: the streaming task and the text pipeline; `settings/`: schema, template, and edits; `files`: bounded reads and atomic writes; `hub`: refresh, snapshots, and adapter reuse; `menu`: the menu model and actions; `prompts`: built-in and user prompts, and the application lists; `dictionary`: file parsing; `logging`: the log file |
 
@@ -139,6 +139,27 @@ It applies the sample rate, the delay setting, the language, and the dictionary 
 - An HTTP refusal of the handshake maps 401 and 403 to `Unauthorized` and the other statuses to `Http(status)`. An `error` event or an unexpected event is `InvalidResponse`. A lost connection is `Network`.
 - The adapter never reconnects a session. Only the worker opens a second session, for the replay after a failed `finish`. Bloop has no file upload and stores no audio file.
 
+### Lexis speech server
+
+The adapter is `bloop-providers/src/core.rs`. The code calls this server Core. It is separate from the state machine in `bloop-core`.
+
+`[lexis] enabled` selects the server for each snapshot, as `[lexis] port` and `[lexis] proofread` do (`Backend::server` in `hub.rs`). The table is separate from `[transcriber]`, so a change of provider writes one key and keeps the Mistral settings (`hub/tests.rs`: `a_provider_change_in_the_menu_applies_to_the_next_snapshot_only_and_keeps_the_other_settings`).
+
+- With Lexis, the snapshot uses no API key, no prompt, and no chat model. A refresh turns the cloud correction off in memory and does not change the file (`the_settings_select_lexis_without_a_key_a_prompt_or_a_chat_model`).
+- The hub uses the same dictionary and hold delay as with Mistral. A language other than French fails the capture (`lexis_with_another_language_gives_invalid_settings`).
+- The hub reads the API keys at start with both providers, so that a change to Mistral needs no restart.
+- There is no automatic change of provider. After a failure without an answer, `Network` or `Timeout`, the hub keeps the state for the menu until the next answer or a provider change in the menu (`a_lexis_failure_without_an_answer_stays_in_the_view_until_the_next_answer`). The events carry no provider: a failure of a dictation that started before a provider change counts for the new provider.
+- When `BLOOP_CORE_PORT` is set, `main` validates the port and selects `Hub::start_core` for the whole process. The hub then reads no keys, ignores the `[lexis]` table, and keeps the proofreading choice of `BLOOP_CORE_CORRECTION`. The menu has no **Transcription** submenu.
+
+The adapter opens a fresh WebSocket on IPv4 loopback. It sends a session identifier, the vocabulary, and a request for the clean Codex profile. It requests server correction only when the settings or the launch variable ask for it.
+After the server acknowledges the mode, correction state, and term count, each audio chunk goes in a binary frame.
+The adapter drains previews and commits without inserting them. It checks each reply identifier.
+At completion, it requires a raw result with no review flag and an end event whose sample count matches the audio sent. Only an explicitly requested correction with status `ok` can change the text. A rejected correction can return the unchanged raw text. The adapter logs sample counts and two booleans for successful proofreading and text changes.
+A review, a stale reply, or an incomplete stream fails the session. A failed finish uses the same replay rule with Lexis.
+A connection that ends before the WebSocket handshake is `Network`: an SSH tunnel accepts the connection, then closes it when the server does not run (`a_closed_port_or_a_connection_that_ends_before_the_handshake_is_a_network_failure`).
+Dropping the session closes its socket. The adapter never sends audio to a different provider.
+The tests in `bloop-providers/src/core/tests.rs` use a local WebSocket peer.
+
 ## Correction pipeline
 
 The pipeline (`bloop-core/src/pipeline.rs`) applies the text steps of a generation in order. Each step returns its text or a typed error.
@@ -204,7 +225,7 @@ The hub (`bloop-app/src/hub.rs`) owns the parsed settings, the file texts, the c
 - `main` computes the default lists one time at start, before the hub exists: the built-in lists of `code` and `natural-light`, with only the applications that `NSWorkspace` finds (`prompts::default_lists`, `workspace::app_name`; `prompts.rs` tests: `the_default_lists_keep_only_the_installed_applications_and_each_built_in_prompt`). An application installed after the start joins them at the next start. This matters only while the file has no table.
 - A missing or invalid prompt of a list fails the dictations in its applications only. With the correction on, the view reports it with its own name (`hub/tests/routing.rs`: `a_routed_missing_prompt_fails_its_app_only_and_the_view_names_it`, `the_view_names_each_routed_prompt_error_once_and_never_the_selected_prompt`).
 - An invalid or unreadable settings or dictionary file gives a snapshot that fails each capture with `InvalidSettings` (`hub/tests.rs`: `an_invalid_config_gives_invalid_settings_and_the_default_hold`, `an_invalid_dictionary_gives_invalid_settings_with_the_hold_of_the_file`).
-- The API keys are read one time at start, outside the event tap, because a Keychain read can wait for a dialog. A changed key needs a restart (`the_keys_are_read_one_time_at_start`). Without a key, each dictation fails with `Unauthorized`. A refused key stays marked until the next start (`a_refused_key_stays_until_the_next_start`).
+- Without `BLOOP_CORE_PORT`, the API keys are read one time at start, outside the event tap, because a Keychain read can wait for a dialog. A changed key needs a restart (`the_keys_are_read_one_time_at_start`). Without a key, each dictation fails with `Unauthorized`. A refused key stays marked until the next start (`a_refused_key_stays_until_the_next_start`).
 - Startup writes the settings template, the empty dictionary, and the prompts folder when they are missing. It never changes an existing file (`settings/mod.rs` tests: `a_later_start_keeps_the_existing_files_byte_for_byte`).
 
 The event tap sees keys, modifier changes, and mouse down events only. A trackpad swipe between Spaces, or an application that activates itself during a capture, changes the frontmost application without cancelling the capture.
@@ -268,8 +289,9 @@ These are implementation limits, not latency guarantees.
 | Each audio send | 5 s | `worker.rs` |
 | Transcription finish, after the queue drains | 60 s | `worker.rs` |
 | Replays after a failed finish | 1 | `worker.rs` |
-| Provider events read before a send | 64 | `mistral/transcribe.rs` |
-| WebSocket frame and message | 1 MiB | `mistral/transcribe.rs` |
+| Provider events read before a send | 64 | `websocket.rs` |
+| WebSocket frame and message received | 1 MiB | `websocket.rs` |
+| Lexis opening request and audio frame | 64 KiB and 32 KiB | `core.rs` |
 | Correction request, including the body | 8 s | `main.rs` |
 | HTTP TCP connection | 5 s | `http.rs` |
 | HTTP response body | 1 MiB | `http.rs` |

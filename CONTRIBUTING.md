@@ -74,6 +74,18 @@ Outside tests, it denies `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`
 - Clipboard tests use a pasteboard with a unique name, never the general clipboard.
 - Never edit, delete, ignore, or weaken a test to get a green run. When a test disagrees with the intended behavior, stop and report it.
 
+### Lexis adapter check
+
+For a live check, start a trusted [Lexis server or tunnel](docs/SETUP.md#lexis).
+Use a synthetic clip of up to 30 seconds. This command requires FFmpeg.
+
+```sh
+ffmpeg -loglevel error -i sample.wav -ac 1 -ar 16000 -f s16le - |
+  BLOOP_CORE_PORT=8765 cargo run --locked -q -p bloop-providers --example core_replay
+```
+
+The example sends PCM in 100 ms chunks through the Bloop adapter. Add `BLOOP_CORE_CORRECTION=1` alongside the port to test server proofreading. It reports sample and character counts, completion time, and matches for four sample terms. It never opens the app or reads your settings.
+
 ### Manual checks
 
 No test covers the real permissions, microphone, network, or AppKit behavior. After a change to one of these surfaces, check on a Mac:
@@ -85,6 +97,7 @@ No test covers the real permissions, microphone, network, or AppKit behavior. Af
 | `bloop-macos/src/paste.rs` and `paste/clipboard.rs` | Paste in a native application, a browser, and a terminal; a changed target; secure input; an unread clipboard item; text and image restoration; a clipboard above `MAX_SAVED_ITEMS`, such as 65 files copied in Finder, where the text stays as a normal item that a clipboard manager records after the target reads it; consecutive pastes; cancellation; and quit during a pending transaction. |
 | `bloop-macos/src/menu.rs` and `bloop-app/src/menu.rs` | Refresh at open, checkmarks, submenus, ⌘Q, and the file and permission links. In **Prompt**, the checkmark on the submenu of the default prompt and on its **Default prompt**, a click on an application, and **Add application** with the open applications change `config.toml`. |
 | **Choose…**: `bloop-macos/src/workspace.rs` | The panel comes to the front on `/Applications`. Choose Codex (`ChatGPT.app`) and check that `config.toml` gets `com.openai.codex`. A cancelled panel, and a chosen file that is not an application, change nothing. After the panel, the application that was in front before has the focus again. **Quit Bloop** while the panel is open closes the panel only. The open applications leave out Bloop and the applications without a regular policy. |
+| Transcription: `bloop-app/src/hub.rs` and `bloop-providers/src/core.rs` | **Transcription** changes `[lexis] enabled` in `config.toml`, and the next dictation uses the selected provider. With the tunnel closed, a Lexis dictation shows red bars and the menu shows **Lexis did not answer the last dictation**. |
 | Correction | Correction on and off, a failed correction, and manual recovery with **Copy last result**. |
 | Prompt by application: `bloop-macos/src/workspace.rs` and `bloop-app/src/hub.rs` | With the correction on, a dictation in Ghostty uses `code`, in WhatsApp uses `natural-light`, and in Notes uses the default prompt. Check the `the dictation prompt is chosen` log line. |
 

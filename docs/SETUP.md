@@ -3,6 +3,38 @@
 This guide describes the files, the Keychain item, the permissions, and the log of Bloop, and what to do when a dictation fails.
 The [README](../README.md#installation) covers the installation.
 
+## Lexis
+
+Bloop can transcribe with a trusted [Lexis](https://github.com/robinber/lexis) server instead of Mistral. Select **Transcription > Lexis** in the menu, and **Transcription > Mistral** to go back. The choice applies from the next dictation, without a restart, and writes `[lexis] enabled` to `config.toml`.
+
+For a remote server, run a tunnel in a separate terminal. Replace `spark` with your SSH host.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 spark
+```
+
+- The top of the menu shows **Lexis · French · No chat**. With `proofread = true` in `[lexis]`, the server corrects the text and the menu shows **Lexis · French · Proofreading**. The server must have a correction model loaded. These lines identify the mode. They do not check the connection.
+- Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The `port` key changes the port.
+- Use `language = "fr"` or leave the default. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
+- The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
+- Bloop skips Mistral completely: no transcription, no correction, and no built-in or user prompt, even when `[refine] enabled` is true. The menu hides **Correct text**, **Prompt**, and **Model**. Your settings stay in the file and apply again with Mistral.
+- When the server does not answer, the dictation fails with red bars and the menu shows **Lexis did not answer the last dictation**. Check the server and the tunnel, or select **Transcription > Mistral**. Bloop never sends the audio to Mistral on its own after a Lexis failure.
+- Red bars without this line can mean that the server is busy, the language is unsupported, or Lexis asked for a review.
+- Bloop reads the Mistral API key at start with both choices, so that a change needs no restart.
+
+### Launch with Lexis only
+
+`BLOOP_CORE_PORT` selects Lexis for the whole process, whatever `config.toml` contains. Quit any running copy of Bloop, then start the bundle from the repository root.
+
+```sh
+BLOOP_CORE_PORT=8765 target/release/Bloop.app/Contents/MacOS/Bloop
+```
+
+- Bloop then reads no API key and hides the **Transcription** submenu. The `[lexis]` table has no effect.
+- To use the server's proofreader, also set `BLOOP_CORE_CORRECTION=1`. Omit it or set it to `0` for no proofreading.
+- The port accepts a number from 1 to 65535. An invalid port, another correction value, or a correction variable without a port stops startup.
+- To choose in the menu again, quit and launch Bloop without either variable.
+
 ## Files
 
 Bloop keeps its files in `~/Library/Application Support/Bloop/`:
@@ -32,9 +64,12 @@ Each key of `config.toml` is optional. A missing key has its default value. Each
 | `schema` | `1` | Only `1`. |
 | `[dictation] hold_ms` | `220` | The hold time of the dictation key before the recording starts, from 100 to 1000 ms. The **Hold delay** submenu lists 150, 220, 300, and 400 ms. Another value of the file shows at the end of the list. |
 | `[dictation] language` | `"fr"` | The language of the dictation: two lowercase ASCII letters. Bloop sends it to the speech provider. |
-| `[transcriber] provider` | `"mistral"` | The speech provider. The key is required when the table exists. `mistral` is the only provider. |
+| `[transcriber] provider` | `"mistral"` | The speech provider when `[lexis] enabled` is false. The key is required when the table exists. `mistral` is the only value. |
 | `[transcriber] model` | `"voxtral-mini-transcribe-realtime-3-0"` | The realtime transcription model. 1 to 255 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, and `-`, because the model goes into the connection URL. |
 | `[transcriber] target_streaming_delay_ms` | `480` | The balance between delay and accuracy, in milliseconds. Bloop sends the value to the provider without a local range check. |
+| `[lexis] enabled` | `false` | `true` when the [Lexis](#lexis) server transcribes instead of the `[transcriber]` provider. The **Transcription** submenu selects it. |
+| `[lexis] port` | `8765` | The local port of the Lexis server, or of the SSH tunnel to it, from 1 to 65535. |
+| `[lexis] proofread` | `false` | The correction by the Lexis server. The server needs a correction model. |
 | `[chat] provider` | `"mistral"` | The correction provider. The key is required when the table exists. |
 | `[chat] model` | `"mistral-medium-latest"` | The correction model. The **Model** submenu selects it. |
 | `[chat] models` | `["mistral-medium-latest", "mistral-small-latest"]` | The models that the **Model** submenu lists. |
@@ -48,7 +83,7 @@ Bloop checks only the characters of the transcription model. The chat models and
 
 ### Changes from the menu
 
-**Correct text** and the **Prompt**, **Model**, and **Hold delay** submenus write their key to `config.toml`. Bloop keeps the comments and the other keys.
+**Correct text** and the **Prompt**, **Model**, **Hold delay**, and **Transcription** submenus write their key to `config.toml`. Bloop keeps the comments and the other keys.
 A missing table goes at the end of the file. A model change writes the `provider` key of `[chat]` when the table does not have it.
 The application items of the **Prompt** submenu write lists of `[refine.apps]`. Without the table, the first change writes the whole table: one key for each default list, even an empty one, and the key of the changed prompt. With the table, a change writes the lists that change. A new `[refine.apps]` table goes directly after `[refine]`.
 A changed list keeps the comment above its key, but loses the comments inside a list on several lines.
@@ -164,10 +199,12 @@ Select the line to open the file.
 
 ## API key
 
-Bloop reads the API key from the login keychain as a generic password with the service `bloop` and the account `mistral`. The [README](../README.md#store-the-api-key) gives the `security` command.
+For Mistral, Bloop reads the API key from the login keychain as a generic password with the service `bloop` and the account `mistral`. The [README](../README.md#store-the-api-key) gives the `security` command.
 Transcription and correction use the same key.
 
 Bloop reads the key one time at start, because a Keychain read can wait for a dialog. After you add or change the key, quit and open Bloop again.
+
+These lines apply when Mistral transcribes. With Lexis, the menu shows no API key line.
 
 - Without a key, the menu shows **Add the API key to Keychain**, and each dictation fails.
 - When Keychain has the key but refuses the read, the menu shows **Allow Bloop to read the API key in Keychain**. This happens when Bloop is not in the access list of the key. Use the `-T` option of the `security` command, or select **Always Allow** in the dialog of macOS.

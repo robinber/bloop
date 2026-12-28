@@ -6,7 +6,7 @@
 </h1>
 
 Bloop is a macOS menu bar app for French dictation, written in Rust with native AppKit.
-Hold **Right Command**, speak, and release the key. Bloop streams your voice to Mistral while you speak, completes the transcript, corrects it with a chat model when you ask for it, and pastes the text into the field that had the focus.
+Hold **Right Command**, speak, and release the key. By default, Bloop streams your voice to Mistral while you speak, completes the transcript, corrects it with a chat model when you ask for it, and pastes the text into the field that had the focus.
 It has no window and saves no recording.
 
 ## Features
@@ -27,8 +27,8 @@ The default language is French, and the built-in prompts are written for French.
 - A Mac with Apple silicon. Bloop supports macOS on arm64 only.
 - Rust 1.99 or later. The workspace declares `rust-version = "1.99"`.
 - Xcode Command Line Tools, for the linker and `codesign`.
-- A Mistral API key. Transcription and correction use the same key.
-- An internet connection. Bloop sends the audio and the text to the Mistral API.
+- For the default provider, an internet connection and a Mistral API key. Transcription and correction use the same key.
+- For the transcription with [Lexis](docs/SETUP.md#lexis), a trusted Lexis server on a local port or through an SSH tunnel. It needs no Mistral API key. The server can also proofread the text.
 
 ## Installation
 
@@ -65,6 +65,8 @@ The script builds the release binary, writes `target/release/Bloop.app` with its
 At the first signature, macOS asks for access to the signing key. Select **Always Allow**.
 
 ### Store the API key
+
+To dictate with [Lexis](docs/SETUP.md#lexis) only, skip this step.
 
 ```sh
 security add-generic-password -s bloop -a mistral -T "$PWD/target/release/Bloop.app" -U -w
@@ -115,13 +117,14 @@ Bloop records as long as you hold the key. There is no maximum duration.
 | **Prompt** | Has one submenu for each prompt: the built-in `natural-light` and `code`, and the `.md` files of your prompts folder. A checkmark marks the default prompt. In the submenu of a prompt, **Default prompt** selects it, a click on an application removes it from the list of the prompt, and **Add application** adds an open application, or another one with **Choose…**. |
 | **Model** | Selects the correction model from the list in the settings file. |
 | **Hold delay** | Selects the hold time of the dictation key: 150, 220, 300, or 400 ms. |
+| **Transcription** | Selects Mistral or [Lexis](docs/SETUP.md#lexis). With Lexis, the menu hides **Correct text**, **Prompt**, and **Model**, because Bloop does not use Mistral. |
 | **Copy last result** | Copies the text of the latest dictation that Bloop tried to paste. |
 | **Open config.toml…**, **Open prompts folder…**, **Open dictionary…** | Open the settings file, the prompts folder, and the dictionary file. |
 | **Quit Bloop** (⌘Q) | Quits. Bloop first restores a clipboard that a paste still holds. |
 
 Each choice writes its key, or its lists, to `config.toml` and keeps your comments. A choice that keeps the text of the file, such as the current model, writes nothing. A change applies from the next dictation.
 With **Correct text** on, the application in front selects the prompt. By default, a terminal, a code editor, Claude, or Codex uses `code`, a messaging application uses `natural-light`, and another application uses the default prompt. The [configuration guide](docs/SETUP.md#prompt-by-application) lists the applications and how to change them.
-The top of the menu reports what needs your attention: a missing permission, a missing or refused API key, or an invalid file with its line.
+The top of the menu reports what needs your attention: a missing permission, a missing or refused API key, a Lexis server that did not answer, or an invalid file with its line.
 
 ### When a paste is not possible
 
@@ -138,7 +141,7 @@ Bloop has no settings window. Its files are in `~/Library/Application Support/Bl
 
 | File | Content |
 | --- | --- |
-| `config.toml` | The hold delay, the language, the transcription and correction models, and the correction state and prompt. |
+| `config.toml` | The hold delay, the language, the choice between Mistral and Lexis, the transcription and correction models, and the correction state and prompt. |
 | `dictionary.toml` | The names and technical terms that the speech model must spell correctly. |
 | `prompts/` | Your correction prompts, one `.md` file each. |
 
@@ -147,7 +150,8 @@ The [configuration guide](docs/SETUP.md) lists every key, its default value, and
 
 ## Privacy
 
-- **What leaves your Mac.** During a dictation, Bloop sends the audio, as 16 kHz PCM, the language, and the written forms of your dictionary to the Mistral realtime transcription API. When the transcription fails at its end, after all the audio is sent, Bloop sends the same audio a second time on a new connection. When **Correct text** is on, it also sends the complete transcript and the prompt of the dictation to the Mistral chat completions API. Bloop connects to no other service.
+- **Default provider.** During a dictation, Bloop sends the audio, as 16 kHz PCM, the language, and the written forms of your dictionary to the Mistral realtime transcription API. When the transcription fails at its end, after all the audio is sent, Bloop sends the same audio a second time on a new connection. When **Correct text** is on, it also sends the complete transcript and the prompt of the dictation to the Mistral chat completions API. The default provider connects only to Mistral.
+- **Lexis.** The Lexis server receives the audio and the dictionary. If you use an SSH tunnel, that data reaches the remote machine. Bloop skips Mistral transcription and correction, including on a retry and after a failure.
 - **What Bloop stores.** The settings file, the dictionary, your prompt files, and a log. Bloop writes no audio file and no history of your dictations. The audio of a dictation stays in memory until its transcription ends. The last result stays in memory for **Copy last result** until a newer result replaces it or Bloop quits.
 - **The API key.** It lives in macOS Keychain. Bloop never writes it to the settings, the log, an error message, or a command line.
 - **The log.** `~/Library/Logs/Bloop/bloop.log` records events, durations, character counts, nonsecret settings such as the model identifiers, the bundle identifier of the application in front at key press when **Correct text** is on, the name and bundle identifier of the application in front at key release, and error categories. It never contains audio, transcript text, prompt text, dictionary entries, or the key.

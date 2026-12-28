@@ -5,7 +5,7 @@ use bloop_core::ports::platform::{ActionId, MenuItem, MenuModel};
 
 use super::{Action, AppNames, Facts, build};
 use crate::dictionary;
-use crate::hub::{Summary, View};
+use crate::hub::{LexisView, Summary, View};
 use crate::prompts::{AppLists, PromptError};
 use crate::settings::{self, AppId, HoldMs, PromptName};
 
@@ -41,6 +41,7 @@ fn summary(correction: bool) -> Summary {
 
 fn view() -> View {
     View {
+        lexis: None,
         settings: Ok(summary(false)),
         prompt: None,
         routed: Vec::new(),
@@ -207,6 +208,7 @@ fn with_nothing_to_do_the_menu_says_how_to_dictate_and_shows_each_item() {
             "Prompt",
             "Model",
             "Hold delay",
+            "Transcription",
             "---",
             "Copy last result",
             "Open config.toml…",
@@ -232,6 +234,8 @@ fn with_nothing_to_do_the_menu_says_how_to_dictate_and_shows_each_item() {
             Action::Hold(hold(220)),
             Action::Hold(hold(300)),
             Action::Hold(hold(400)),
+            Action::Lexis(false),
+            Action::Lexis(true),
             Action::CopyLastResult,
             Action::OpenConfig,
             Action::OpenPrompts,
@@ -848,4 +852,113 @@ fn the_config_error_comes_before_the_dictionary_error() {
             opens("dictionary.toml: file too large", Action::OpenDictionary),
         ]
     );
+}
+
+/// A view with the Lexis transcription that the settings select.
+fn lexis() -> LexisView {
+    LexisView {
+        proofreading: false,
+        fixed: false,
+        unreachable: false,
+    }
+}
+
+#[test]
+fn lexis_proofreading_has_its_own_status_and_no_cloud_options() {
+    let (model, _) = model(&View {
+        lexis: Some(LexisView {
+            proofreading: true,
+            ..lexis()
+        }),
+        ..view()
+    });
+    let items = titles(&model.items);
+    assert!(items.contains(&"Lexis · French · Proofreading"));
+    assert!(!items.contains(&"Correct text"));
+}
+
+#[test]
+fn the_transcription_list_selects_the_current_provider() {
+    for (state, selected) in [(None, "Mistral"), (Some(lexis()), "Lexis")] {
+        let (model, actions) = model(&View {
+            lexis: state,
+            ..view()
+        });
+
+        assert_eq!(
+            options(&model, "Transcription"),
+            shown(&["Mistral", "Lexis"], selected)
+        );
+        assert!(actions.contains(&Action::Lexis(false)));
+        assert!(actions.contains(&Action::Lexis(true)));
+    }
+}
+
+#[test]
+fn a_lexis_server_of_the_launch_has_no_transcription_list() {
+    let (model, _) = model(&View {
+        lexis: Some(LexisView {
+            fixed: true,
+            ..lexis()
+        }),
+        ..view()
+    });
+
+    assert!(!titles(&model.items).contains(&"Transcription"));
+}
+
+#[test]
+fn an_unreachable_lexis_server_has_a_status_line_and_the_transcription_list() {
+    let view = View {
+        lexis: Some(LexisView {
+            unreachable: true,
+            ..lexis()
+        }),
+        ..view()
+    };
+
+    assert_eq!(
+        status(&facts(), &view),
+        [
+            text("Lexis did not answer the last dictation"),
+            text("Lexis · French · No chat"),
+        ]
+    );
+    assert_eq!(
+        options(&model(&view).0, "Transcription"),
+        shown(&["Mistral", "Lexis"], "Lexis")
+    );
+}
+
+#[test]
+fn with_lexis_the_menu_shows_no_api_key_line() {
+    let facts = Facts {
+        key: Some(SecretError::NotFound),
+        ..facts()
+    };
+    let view = View {
+        lexis: Some(lexis()),
+        key_refused: true,
+        ..view()
+    };
+
+    assert_eq!(
+        status(&facts, &view),
+        [text(READY), text("Lexis · French · No chat")]
+    );
+}
+
+#[test]
+fn lexis_mode_identifies_the_provider_and_hides_cloud_options() {
+    let (model, _) = model(&View {
+        lexis: Some(lexis()),
+        ..view()
+    });
+    let items = titles(&model.items);
+    assert!(items.contains(&"Lexis · French · No chat"));
+    assert!(items.contains(&"Hold delay"));
+    assert!(items.contains(&"Open dictionary…"));
+    for label in ["Correct text", "Prompt", "Model"] {
+        assert!(!items.contains(&label));
+    }
 }

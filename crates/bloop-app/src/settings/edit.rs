@@ -39,6 +39,7 @@ pub(super) fn with_change(
             Value::from(i64::from(hold.get())),
             None,
         ),
+        Change::Lexis(on) => ("lexis", "enabled", Value::from(*on), None),
         Change::AddApp { prompt, app } => {
             set_lists(&mut document, &added(settings, defaults, prompt, app))?;
             return Ok(document.to_string());
