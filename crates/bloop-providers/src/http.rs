@@ -25,7 +25,7 @@ use tokio::time::{Instant, timeout_at};
 /// The time limit of the TCP connection. With several addresses, each address gets an equal part.
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 
-/// The silence on an HTTP/2 connection with an open request, after which the client sends a PING.
+/// The silence on an HTTP/2 connection, idle time included, after which the client sends a PING for an open request.
 const PING_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The time limit of the answer to a PING. After it, the client closes the connection, and its request fails.
