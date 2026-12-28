@@ -65,7 +65,7 @@ Each key of `config.toml` is optional. A missing key has its default value. Each
 | `[dictation] hold_ms` | `220` | The hold time of the dictation key before the recording starts, from 100 to 1000 ms. The **Hold delay** submenu lists 150, 220, 300, and 400 ms. Another value of the file shows at the end of the list. |
 | `[dictation] language` | `"fr"` | The language of the dictation: two lowercase ASCII letters. Bloop sends it to the speech provider. |
 | `[transcriber] provider` | `"mistral"` | The speech provider when `[lexis] enabled` is false. The key is required when the table exists. `mistral` is the only value. |
-| `[transcriber] model` | `"voxtral-mini-transcribe-realtime-3-0"` | The realtime transcription model. 1 to 255 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, and `-`, because the model goes into the connection URL. |
+| `[transcriber] model` | `"voxtral-mini-transcribe-realtime-3-1"` | The realtime transcription model. 1 to 255 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, and `-`, because the model goes into the connection URL. |
 | `[transcriber] target_streaming_delay_ms` | `480` | The balance between delay and accuracy, in milliseconds. Bloop sends the value to the provider without a local range check. |
 | `[lexis] enabled` | `false` | `true` when the [Lexis](#lexis) server transcribes instead of the `[transcriber]` provider. The **Transcription** submenu selects it. |
 | `[lexis] port` | `8765` | The local port of the Lexis server, or of the SSH tunnel to it, from 1 to 65535. |

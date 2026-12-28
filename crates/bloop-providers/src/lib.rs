@@ -180,7 +180,7 @@ mod tests {
 
         assert_eq!(config.account(), "mistral");
         let TranscriberConfig::Mistral(mistral) = &config;
-        assert_eq!(mistral.model, "voxtral-mini-transcribe-realtime-3-0");
+        assert_eq!(mistral.model, "voxtral-mini-transcribe-realtime-3-1");
         assert_eq!(mistral.target_streaming_delay_ms, 480);
     }
 
