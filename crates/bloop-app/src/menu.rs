@@ -1,7 +1,7 @@
 //! The content of the status menu: the status lines, "Correct text", the lists, and the menu actions.
 //!
 //! Each time the menu opens, `AppMenu` refreshes the settings hub, looks up the names of the listed applications and
-//! the open applications outside the hub borrow, and builds the model with the pure function `build`.
+//! the open applications outside the hub borrow, and builds the model with `build`.
 //! The status lines give the file and the line of an error, never the file content.
 //! `AppKit` calls `AppMenu` from Objective-C, thus nothing here panics. A failed borrow logs an error.
 //! "Choose…" runs a modal file panel. `AppMenu` holds no borrow while it runs, because events keep arriving.

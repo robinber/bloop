@@ -53,7 +53,7 @@ Bloop reads `config.toml` and `dictionary.toml` again at each dictation key pres
 When the correction is on, it also reads the prompt of the dictation: the prompt of the application in front at the key press, or the selected prompt. A change applies from the next dictation, without a restart.
 A dictation that already started keeps the settings of its key press.
 
-A `config.toml` that is missing or empty when Bloop starts gives the default values. While Bloop runs, a `config.toml` that disappears or becomes empty after Bloop read its content prevents dictation until the content is back. The default values select Mistral, and Bloop never changes from Lexis to Mistral on its own.
+A `config.toml` that is missing or empty when Bloop starts gives the default values. While Bloop runs, a `config.toml` that disappears or becomes empty after Bloop read its content prevents dictation until the content is back. The default values select Mistral.
 
 A file over its size limit, a file that is not UTF-8 text, or a file with an error prevents dictation until you fix it.
 The menu shows the file and, when the parser gives it, the line. The menu and the log never show the content of a file.
