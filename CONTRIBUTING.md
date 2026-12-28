@@ -103,7 +103,7 @@ No test covers the real permissions, microphone, network, or AppKit behavior. Af
 | Process lock: `bloop-app/src/main.rs` | With Bloop open, `target/release/Bloop.app/Contents/MacOS/Bloop` in a terminal writes an error and exits. The first process still dictates. |
 | **Choose…**: `bloop-macos/src/workspace.rs` | The panel comes to the front on `/Applications`. Choose Codex (`ChatGPT.app`) and check that `config.toml` gets `com.openai.codex`. A cancelled panel, and a chosen file that is not an application, change nothing. After the panel, the application that was in front before has the focus again. **Quit Bloop** while the panel is open closes the panel only. The open applications leave out Bloop and the applications without a regular policy. |
 | Transcription: `bloop-app/src/hub.rs` and `bloop-providers/src/core.rs` | **Transcription** changes `[lexis] enabled` in `config.toml`, and the next dictation uses the selected provider. With the tunnel closed, a Lexis dictation shows red bars and the menu shows **Lexis did not answer the last dictation**. |
-| Correction | Correction on and off, a failed correction, and manual recovery with **Copy last result**. |
+| Correction | Correction on and off, a failed correction, the corrections after the Mac wakes, and manual recovery with **Copy last result**. |
 | Prompt by application: `bloop-macos/src/workspace.rs` and `bloop-app/src/hub.rs` | With the correction on, a dictation in Ghostty uses `code`, in WhatsApp uses `natural-light`, and in Notes uses the default prompt. Check the `the dictation prompt is chosen` log line. |
 
 Miri cannot run FFI calls to macOS frameworks. For `bloop-macos`, test the safe wrappers, review the drop and error paths, and run the manual checks.

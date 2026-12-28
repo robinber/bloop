@@ -15,7 +15,7 @@ use hyper::header::HeaderValue;
 use hyper::{Request, Version};
 use hyper_tls::HttpsConnector;
 use hyper_util::client::legacy::{self, connect::HttpConnector};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 use native_tls::TlsConnector;
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret as _, SecretString};
@@ -24,6 +24,14 @@ use tokio::time::{Instant, timeout_at};
 
 /// The time limit of the TCP connection. With several addresses, each address gets an equal part.
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
+/// The silence on an HTTP/2 connection, idle time included, after which the client sends a PING for an open request.
+const PING_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The time limit of the answer to a PING. After it, the client closes the connection, and its request fails.
+/// After a sleep or a network change, a pooled connection can be dead without a close. Without a PING, each request
+/// on it waits for its whole time limit.
+const PING_LIMIT: Duration = Duration::from_secs(3);
 
 /// The size limit of a response body. A chat reply of 2,048 tokens is much smaller.
 pub(crate) const BODY_LIMIT: usize = 1024 * 1024;
@@ -53,6 +61,9 @@ pub(crate) fn client(limit: Duration) -> Result<Client, ProviderError> {
     http.set_connect_timeout(Some(CONNECT_LIMIT));
     http.set_nodelay(true);
     let inner = legacy::Client::builder(TokioExecutor::new())
+        .timer(TokioTimer::new())
+        .http2_keep_alive_interval(PING_INTERVAL)
+        .http2_keep_alive_timeout(PING_LIMIT)
         .build(HttpsConnector::from((http, tls.into())));
     Ok(Client { inner, limit })
 }

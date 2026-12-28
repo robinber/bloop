@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use super::TranscribeConfig;
 use crate::http;
-use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, transport_error};
+use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, receive, transport_error};
 
 const URL: &str = "wss://api.mistral.ai/v1/audio/transcriptions/realtime";
 
@@ -244,7 +244,7 @@ async fn send(ws: &mut Socket, event: &ClientEvent<'_>) -> Result<(), ProviderEr
 /// Waits for the next provider event.
 async fn read(ws: &mut Socket) -> Result<ServerEvent, ProviderError> {
     loop {
-        if let Some(event) = decode(ws.next().await)? {
+        if let Some(event) = decode(receive(ws).await?)? {
             return Ok(event);
         }
     }

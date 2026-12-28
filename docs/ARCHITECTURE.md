@@ -50,7 +50,7 @@ For each invariant, it names the component that enforces it and the tests that c
 | --- | --- |
 | `bloop-core` | `domain`: audio and text types; `session`: events, commands, and job order; `ports/ai` and `ports/platform`: the traits; `error`: typed failures; `pipeline`: ordered text steps; `steps/`: `LlmRefine`, `Typography`, `Trim`; `dictionary`: entries and written forms |
 | `bloop-audio` | `capture`: the microphone stream; `device`: the input device choice; `buffer`: the bounded sample queue; `convert`: the conversion to 16 kHz |
-| `bloop-providers` | `lib`: provider settings and constructors; `http`: the shared HTTP client; `mistral/`: settings, `transcribe` over WebSocket, and `chat` over HTTP. `core` handles the WebSocket dictation with a Lexis server. `websocket` holds shared limits and error mapping. |
+| `bloop-providers` | `lib`: provider settings and constructors; `http`: the shared HTTP client; `mistral/`: settings, `transcribe` over WebSocket, and `chat` over HTTP. `core` handles the WebSocket dictation with a Lexis server. `websocket` holds the shared limits, the wait for a message with its Ping, and the error mapping. |
 | `bloop-macos` | `app`: the AppKit run loop; `events` and `scheduler`: the main queue; `keys`: the event tap; `sleep`: the sleep observer; `paste` and `paste/clipboard`: the target check and the clipboard transaction; `orb/`: the indicator and the card; `menu`: the AppKit menu renderer; `keychain`: the API keys; `permissions`: checks and System Settings links; `workspace`: file and folder opening, the frontmost and the open applications, the application names, and the application panel |
 | `bloop-app` | `main`: construction; `driver`: command execution and generation resources; `worker`: the streaming task and the text pipeline; `settings/`: schema, template, and edits; `files`: bounded reads, atomic writes, and the process lock; `hub`: refresh, snapshots, and adapter reuse; `menu`: the menu model and actions; `prompts`: built-in and user prompts, and the application lists; `dictionary`: file parsing; `logging`: the log file |
 
@@ -127,6 +127,7 @@ The device runs at its native rate. The callback mixes the channels to mono and 
 - When `finish` fails, after all the audio is sent, the worker drops the first session, opens a new session, sends the kept chunks again in the same order without pacing, and finishes that session. Every `finish` error starts this replay, and there is one replay only (`worker/tests.rs`: `a_failed_finish_replays_the_capture_audio_on_a_new_session_and_gives_the_text`, `a_failed_finish_fails_the_job`).
 - A failure of the replay at its start, a send, or its finish fails the job with the error of the replay (`worker/tests.rs`: `a_failed_replay_fails_the_job_with_the_error_of_the_replay`, `a_failed_finish_fails_the_job`).
 - The connection, each send, and the finish have separate time limits, and the replay session applies them again. No limit applies to the recording duration (`worker/tests.rs`: `a_start_that_never_answers_fails_the_capture_after_the_connection_limit`, `the_inactivity_limit_applies_to_each_send_and_not_to_the_capture`, `a_finish_that_never_answers_fails_the_job_after_the_completion_limit`, `a_failed_replay_fails_the_job_with_the_error_of_the_replay`).
+- A network that drops without a reset looks like a slow provider: the sends still succeed, and no message arrives. After 5 s of silence during `finish`, the adapter sends a WebSocket Ping. Without any message in the next 10 s, `finish` fails with `Network` and the replay starts. A slow provider that answers the Pings keeps the 60 s (`websocket.rs` tests: `a_provider_that_does_not_answer_a_ping_is_a_lost_connection`, `a_slow_provider_that_answers_pings_can_send_its_text_later`).
 - An expired operation is dropped, which releases what it holds. A cancelled send discards the session. A send failure never sends a chunk again: only a failed `finish` starts the replay.
 
 The Mistral adapter (`bloop-providers/src/mistral/transcribe.rs`, tests in `transcribe/tests.rs`) opens one WebSocket connection for each session: one for each dictation, and one more for a replay.
@@ -173,6 +174,7 @@ With the correction off, the step list is empty and the raw transcript is the fi
 
 - A failed correction therefore keeps the transcript, and typography and trim still apply. A rejected reply and a request over the 8 s limit both paste the raw transcript after these two steps (`pipeline.rs` tests: `a_failed_correction_keeps_the_raw_transcript_and_the_next_steps_run`; `worker/tests.rs`: `a_failed_correction_keeps_the_raw_transcript`).
 - Each correction request has a limit of 8 s, including its response body (`CORRECTION_LIMIT` in `main.rs`, applied by the HTTP client; `mistral/chat.rs` tests: `a_provider_slower_than_the_limit_gives_timeout`, `a_body_that_stalls_after_the_headers_gives_timeout`).
+- The requests share the pooled connections of one HTTP client. After a sleep or a network change, a pooled HTTP/2 connection can be dead without a close. When a request waits on a connection that received nothing for 2 s, the client sends a PING. Without an answer within 3 s, it closes the connection and the request fails with `Network`, so the next request gets a new connection. No test covers the PING, because the test servers use HTTP/1.1.
 - The chat adapter sends `model`, the two messages, `max_tokens`, `temperature` 0, `reasoning_effort`, and `stream: false`. It maps `stop` to `Complete`, `length` and `model_length` to `Truncated`, and other reasons to `Other`.
 - Without a chat model, for example without an API key, a job with the correction on keeps the raw transcript (`worker/tests.rs`: `without_a_chat_model_a_job_with_the_correction_on_keeps_the_raw_transcript`).
 - A missing or invalid prompt with the correction on fails each capture that uses it with `InvalidSettings`: the microphone starts, then the capture fails before its transcription task starts (`Driver::start_capture`, `Spawner::spawn`; `worker/tests.rs`: `with_an_invalid_prompt_and_the_correction_on_the_capture_fails_before_its_task`). With the correction off, the hub does not read a prompt (`hub/tests.rs`: `with_the_correction_off_the_prompt_is_not_read`; `hub/tests/routing.rs`: `with_the_correction_off_a_routed_app_reads_no_prompt_and_the_view_shows_no_error`).
@@ -291,11 +293,13 @@ These are implementation limits, not latency guarantees.
 | Transcription connection | 5 s | `worker.rs` |
 | Each audio send | 5 s | `worker.rs` |
 | Transcription finish, after the queue drains | 60 s | `worker.rs` |
+| Silence of the provider before a Ping, and the answer to the Ping | 5 s, then 10 s | `websocket.rs` |
 | Replays after a failed finish | 1 | `worker.rs` |
 | Provider events read before a send | 64 | `websocket.rs` |
 | WebSocket frame and message received | 1 MiB | `websocket.rs` |
 | Lexis opening request and audio frame | 64 KiB and 32 KiB | `core.rs` |
 | Correction request, including the body | 8 s | `main.rs` |
+| HTTP/2 PING during a request | After 2 s of silence, with 3 s for the answer | `http.rs` |
 | HTTP TCP connection | 5 s | `http.rs` |
 | HTTP response body | 1 MiB | `http.rs` |
 | Correction reply | 64 to 2,048 tokens | `steps/refine.rs` |
