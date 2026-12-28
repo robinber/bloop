@@ -117,7 +117,7 @@ Documentation-only changes do not require new tests.
 | `crates/bloop-core/src/session.rs` | Event sequences, command order, stale generations, and job cleanup |
 | `crates/bloop-core/src/pipeline.rs` and `crates/bloop-core/src/steps/` | Fake providers: empty transcript, text steps, and fallback after a failed correction |
 | Streaming ports, audio queue, converter, driver, and worker | Ordered audio, conversion and flush, finish, retry after a failed finish, cancellation, full queue, failure, and stale results |
-| `crates/bloop-app/src/files.rs` and `crates/bloop-app/src/settings/` | Bounded reads, valid defaults, comment preservation, overlapping writers, and cleanup after a failed write |
+| `crates/bloop-app/src/files.rs` and `crates/bloop-app/src/settings/` | Bounded reads, valid defaults, comment preservation, overlapping writers, cleanup after a failed write, and one holder of the process lock |
 | `crates/bloop-app/src/hub.rs` | Temporary folders and a fake `SecretStore`: refresh, invalid files, snapshot isolation, chat model reuse, and menu writes |
 | Provider logging and text-bearing `Debug` implementations | Sentinel values must not appear in logs or debug output |
 | `crates/bloop-macos/src/paste.rs` and `crates/bloop-macos/src/paste/clipboard.rs` | Transaction tests and manual checks: target checks, one paste per generation, delayed restore, cancellation, and changed ownership |

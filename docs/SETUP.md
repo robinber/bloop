@@ -24,7 +24,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 spark
 
 ### Launch with Lexis only
 
-`BLOOP_CORE_PORT` selects Lexis for the whole process, whatever `config.toml` contains. Quit any running copy of Bloop, then start the bundle from the repository root.
+`BLOOP_CORE_PORT` selects Lexis for the whole process, whatever `config.toml` contains. Quit Bloop, then start the bundle from the repository root. While another Bloop process runs, the command writes an error and exits.
 
 ```sh
 BLOOP_CORE_PORT=8765 target/release/Bloop.app/Contents/MacOS/Bloop
@@ -44,6 +44,7 @@ Bloop keeps its files in `~/Library/Application Support/Bloop/`:
 | `config.toml` | The settings | 64 KiB |
 | `dictionary.toml` | The dictionary | 256 KiB |
 | `prompts/` | Your correction prompts, one `.md` file each | 32 KiB for each file |
+| `bloop.lock` | Nothing. Bloop locks this file so that only one process runs. | |
 
 At the first start, Bloop writes a commented `config.toml` with the default values, a commented `dictionary.toml` without entries, and the empty `prompts` folder.
 It never changes an existing file at start. To get a commented file again, delete it, then quit and open Bloop again. The new `config.toml` has the default values: it selects Mistral, also when the deleted file selected Lexis.

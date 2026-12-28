@@ -52,7 +52,7 @@ For each invariant, it names the component that enforces it and the tests that c
 | `bloop-audio` | `capture`: the microphone stream; `device`: the input device choice; `buffer`: the bounded sample queue; `convert`: the conversion to 16 kHz |
 | `bloop-providers` | `lib`: provider settings and constructors; `http`: the shared HTTP client; `mistral/`: settings, `transcribe` over WebSocket, and `chat` over HTTP. `core` handles the WebSocket dictation with a Lexis server. `websocket` holds shared limits and error mapping. |
 | `bloop-macos` | `app`: the AppKit run loop; `events` and `scheduler`: the main queue; `keys`: the event tap; `sleep`: the sleep observer; `paste` and `paste/clipboard`: the target check and the clipboard transaction; `orb/`: the indicator and the card; `menu`: the AppKit menu renderer; `keychain`: the API keys; `permissions`: checks and System Settings links; `workspace`: file and folder opening, the frontmost and the open applications, the application names, and the application panel |
-| `bloop-app` | `main`: construction; `driver`: command execution and generation resources; `worker`: the streaming task and the text pipeline; `settings/`: schema, template, and edits; `files`: bounded reads and atomic writes; `hub`: refresh, snapshots, and adapter reuse; `menu`: the menu model and actions; `prompts`: built-in and user prompts, and the application lists; `dictionary`: file parsing; `logging`: the log file |
+| `bloop-app` | `main`: construction; `driver`: command execution and generation resources; `worker`: the streaming task and the text pipeline; `settings/`: schema, template, and edits; `files`: bounded reads, atomic writes, and the process lock; `hub`: refresh, snapshots, and adapter reuse; `menu`: the menu model and actions; `prompts`: built-in and user prompts, and the application lists; `dictionary`: file parsing; `logging`: the log file |
 
 ## Dictation flow
 
@@ -307,6 +307,11 @@ These are implementation limits, not latency guarantees.
 | Log rotation | 5 MiB at start | `logging.rs` |
 
 The connection, send, and finish limits apply to each session. There is no total deadline for the audio backlog after the release, or for the replay: each send has its own deadline. A slow connection or a replay can therefore delay the completion and the later insertions.
+
+## Process lock
+
+Two Bloop processes would both record and paste. `main` locks `bloop.lock` in the settings folder before the permission requests, the Keychain read, and the event tap, and keeps the lock until it returns. The system also ends the lock with the process, for example after a crash.
+When another process holds the lock, the new process logs an error, writes it to stderr, and exits (`files.rs` tests: `a_lock_has_one_holder_until_its_file_closes`). When the lock file is not available for another reason, Bloop logs a warning and runs without the lock.
 
 ## Quit path
 

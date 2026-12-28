@@ -1,5 +1,5 @@
 //! The file rules of the settings folder: a bounded read, the write of a missing file, an atomic replace,
-//! and the line of a position in a file text.
+//! the lock of the process, and the line of a position in a file text.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -92,6 +92,25 @@ pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
     result
 }
 
+/// Locks the file at `path` for this process, and creates the file and its folder when necessary.
+/// The lock ends when the returned file closes, also when the process stops without a cleanup.
+///
+/// # Errors
+///
+/// `WouldBlock` when another process holds the lock.
+pub(crate) fn lock(path: &Path) -> io::Result<File> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
 /// Returns the line, from 1, that contains the byte at `offset` of `text`.
 pub(crate) fn line(text: &str, offset: usize) -> Option<usize> {
     let before = text.as_bytes().get(..offset)?;
@@ -129,7 +148,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{FileError, create_temporary, line, read_bounded, replace, write_if_missing};
+    use super::{FileError, create_temporary, line, lock, read_bounded, replace, write_if_missing};
 
     /// Creates an empty folder for one test of the files. The test removes it at the end.
     pub(crate) fn scratch_dir(test: &str) -> PathBuf {
@@ -262,5 +281,18 @@ pub(crate) mod tests {
         assert_eq!(line(text, 5), Some(3));
         assert_eq!(line(text, 6), Some(3));
         assert_eq!(line(text, 7), None);
+    }
+
+    #[test]
+    fn a_lock_has_one_holder_until_its_file_closes() {
+        let dir = scratch_dir("lock");
+        let path = dir.join("Bloop").join("bloop.lock");
+
+        let first = lock(&path).unwrap();
+        assert_eq!(lock(&path).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(first);
+
+        lock(&path).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

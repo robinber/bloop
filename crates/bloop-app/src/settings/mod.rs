@@ -35,6 +35,8 @@ pub(crate) struct Paths {
     /// The folder of the prompt files of the user.
     pub(crate) prompts: PathBuf,
     pub(crate) dictionary: PathBuf,
+    /// The empty file that the Bloop process locks, so that a second process does not run.
+    pub(crate) lock: PathBuf,
 }
 
 impl Paths {
@@ -49,6 +51,7 @@ impl Paths {
             config: folder.join("config.toml"),
             prompts: folder.join("prompts"),
             dictionary: folder.join("dictionary.toml"),
+            lock: folder.join("bloop.lock"),
         }
     }
 }
