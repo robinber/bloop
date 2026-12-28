@@ -7,6 +7,8 @@
 //! When the menu opens, it is the selected prompt. A menu open also lists the prompts folder and, with the correction
 //! on, reads each other prompt that has a non-empty list, to report its error.
 //! It builds a new snapshot only after a change, and it builds the chat model again only when `[chat]` changes.
+//! After a read of `config.toml` with content, a missing or empty file is an error, because the default settings
+//! select Mistral.
 //! It reads the API keys one time at start, because a Keychain read can wait for a dialog.
 //! It keeps the refused key state until the next start.
 //! When the Lexis server transcribes, the snapshot uses no API key, no prompt, and no chat model.
@@ -110,6 +112,8 @@ pub(crate) struct Hub {
 struct Inner {
     /// The last read of `config.toml`, compared at each refresh.
     config: Result<Option<String>, FileError>,
+    /// `true` after a read of `config.toml` with content. Then a file without content is an error.
+    configured: bool,
     /// The last read of `dictionary.toml`, compared at each refresh.
     dictionary: Result<Option<String>, FileError>,
     state: State,
@@ -201,6 +205,7 @@ impl Hub {
         let mut chat = None;
         let snapshot = Rc::new(build(&state, &mut chat, &backend, limit));
         let inner = Inner {
+            configured: has_content(&config),
             config,
             dictionary,
             state,
@@ -315,17 +320,24 @@ impl Hub {
 
     /// Writes `change` to `config.toml`, then refreshes. It never changes an invalid file.
     /// A refused write logs a warning. It never panics, because it runs in an `AppKit` callback.
+    ///
+    /// It also refreshes before the write: the file can lose its content while the menu is open, and a write
+    /// would then start from the template, which selects Mistral.
     pub(crate) fn set(&self, change: &Change) {
+        let Ok(mut inner) = self.inner.try_borrow_mut() else {
+            tracing::error!("the settings hub is already in use, the menu choice has no effect");
+            return;
+        };
+        inner.refresh(&self.paths, &self.backend, self.limit, &self.defaults, None);
+        if matches!(inner.state.settings, Err(settings::Invalid::Lost)) {
+            return;
+        }
         if let Err(error) = settings::write(&self.paths.config, change, &self.defaults) {
             tracing::warn!(?error, "the settings file is not changed");
         }
         if matches!(change, Change::Lexis(_)) {
             self.lexis_unreachable.set(false);
         }
-        let Ok(mut inner) = self.inner.try_borrow_mut() else {
-            tracing::error!("the settings hub is already in use, the refresh does not occur");
-            return;
-        };
         inner.refresh(&self.paths, &self.backend, self.limit, &self.defaults, None);
     }
 
@@ -378,7 +390,15 @@ impl Inner {
         let config_changed = config != self.config;
         let dictionary_changed = dictionary != self.dictionary;
         if config_changed {
-            self.state.settings = parse_settings(&config);
+            self.configured |= has_content(&config);
+            self.state.settings = if self.configured && !has_content(&config) {
+                tracing::error!(
+                    "config.toml lost its content, each dictation fails until it is back"
+                );
+                Err(settings::Invalid::Lost)
+            } else {
+                parse_settings(&config)
+            };
             backend.apply(&mut self.state.settings);
             self.config = config;
         }
@@ -487,6 +507,13 @@ impl Keys {
             .first()
             .and_then(|(_, key)| key.as_ref().err().copied())
     }
+}
+
+/// Returns `false` when `config.toml` is missing, empty, or only whitespace.
+fn has_content(text: &Result<Option<String>, FileError>) -> bool {
+    text.as_ref().map_or(true, |text| {
+        text.as_ref().is_some_and(|text| !text.trim().is_empty())
+    })
 }
 
 /// Parses the text of `config.toml`. A missing file gives the default settings.

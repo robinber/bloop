@@ -20,6 +20,7 @@ use crate::settings::{self, Change, Paths, PromptName};
 use crate::worker::{NoCorrection, Speech};
 use crate::{dictionary, prompts};
 
+mod failures;
 mod routing;
 
 const LIMIT: Duration = Duration::from_secs(8);

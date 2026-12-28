@@ -65,6 +65,8 @@ pub(crate) enum Invalid {
     Parse { line: Option<usize> },
     /// The `schema` value is not 1.
     Schema { line: Option<usize> },
+    /// The file is missing or empty, although this process read its content before.
+    Lost,
 }
 
 impl From<FileError> for Invalid {

@@ -444,6 +444,7 @@ fn config_title(error: settings::Invalid) -> String {
         }
         Invalid::TooLarge => "config.toml: file too large".to_owned(),
         Invalid::Unreadable(_) => "config.toml: file not readable".to_owned(),
+        Invalid::Lost => "config.toml: missing or empty, restore its content".to_owned(),
     }
 }
 

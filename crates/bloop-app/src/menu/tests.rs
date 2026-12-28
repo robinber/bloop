@@ -10,6 +10,7 @@ use crate::prompts::{AppLists, PromptError};
 use crate::settings::{self, AppId, HoldMs, PromptName};
 
 mod app_menu;
+mod failures;
 
 const READY: &str = "Ready: hold Right Command to dictate";
 const RESTART: &str = "Then open Bloop again";

@@ -46,11 +46,13 @@ Bloop keeps its files in `~/Library/Application Support/Bloop/`:
 | `prompts/` | Your correction prompts, one `.md` file each | 32 KiB for each file |
 
 At the first start, Bloop writes a commented `config.toml` with the default values, a commented `dictionary.toml` without entries, and the empty `prompts` folder.
-It never changes an existing file at start. To get a commented file again, delete it, then quit and open Bloop again.
+It never changes an existing file at start. To get a commented file again, delete it, then quit and open Bloop again. The new `config.toml` has the default values: it selects Mistral, also when the deleted file selected Lexis.
 
 Bloop reads `config.toml` and `dictionary.toml` again at each dictation key press and each time the status menu opens.
 When the correction is on, it also reads the prompt of the dictation: the prompt of the application in front at the key press, or the selected prompt. A change applies from the next dictation, without a restart.
 A dictation that already started keeps the settings of its key press.
+
+A `config.toml` that is missing or empty when Bloop starts gives the default values. While Bloop runs, a `config.toml` that disappears or becomes empty after Bloop read its content prevents dictation until the content is back. The default values select Mistral, and Bloop never changes from Lexis to Mistral on its own.
 
 A file over its size limit, a file that is not UTF-8 text, or a file with an error prevents dictation until you fix it.
 The menu shows the file and, when the parser gives it, the line. The menu and the log never show the content of a file.
@@ -100,6 +102,7 @@ An invalid file shows one line in the menu and hides **Correct text** and the su
 - `config.toml: invalid setting, line N` for a syntax error, a wrong type, a value out of its limits, an unknown key, or a `schema` other than `1`.
   The same application in two lists of `[refine.apps]` also gives this error, with the line of the `[refine.apps]` header.
 - `config.toml: file too large` and `config.toml: file not readable`.
+- `config.toml: missing or empty, restore its content` when the file lost its content while Bloop runs. When the file is missing, the line opens its folder.
 
 In `[transcriber]` and `[chat]`, an unknown key, a wrong type, or an invalid transcription model gives the line of the table header. Select the line to open the file.
 
