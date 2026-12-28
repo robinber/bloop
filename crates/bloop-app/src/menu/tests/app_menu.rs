@@ -198,6 +198,27 @@ fn a_click_on_each_list_option_writes_its_key() {
 }
 
 #[test]
+fn a_click_on_a_transcription_writes_it_and_the_next_model_selects_it() {
+    let dir = scratch_dir("menu-transcription");
+    fs::write(dir.join("config.toml"), "schema = 1\n").unwrap();
+    let menu = app_menu(&dir);
+
+    for (title, enabled) in [("Lexis", true), ("Mistral", false)] {
+        menu.activate(option(&menu.model(), "Transcription", title));
+
+        assert_eq!(
+            fs::read_to_string(dir.join("config.toml")).unwrap(),
+            format!("schema = 1\n\n[lexis]\nenabled = {enabled}\n")
+        );
+        assert_eq!(
+            options(&menu.model(), "Transcription"),
+            shown(&["Mistral", "Lexis"], title)
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn with_invalid_settings_a_click_on_an_old_list_option_changes_nothing() {
     let dir = scratch_dir("menu-lists-invalid");
     fs::write(dir.join("config.toml"), "schema = 1\n").unwrap();

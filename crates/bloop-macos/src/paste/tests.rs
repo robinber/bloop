@@ -10,7 +10,10 @@ use bloop_core::session::{Command, Core, Event};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardType, NSPasteboardWriting};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardType,
+    NSPasteboardWriting,
+};
 use objc2_core_graphics::CGEvent;
 use objc2_foundation::{NSArray, NSData, NSInteger, NSString, ns_string};
 
@@ -442,5 +445,18 @@ fn write_text_leaves_one_string_item() {
         .and_then(|item| item.stringForType(string_type()))
         .map(|text| text.to_string());
     assert_eq!(text, Some("Bloop".to_owned()));
+    release_globally(&pasteboard);
+}
+
+#[test]
+fn a_clear_for_this_mac_returns_the_change_count_that_the_write_keeps() {
+    let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+    let written =
+        pasteboard.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
+    let item = bloop_text();
+
+    assert!(pasteboard.writeObjects(&NSArray::from_slice(&[ProtocolObject::from_ref(&*item)])));
+
+    assert_eq!(pasteboard.changeCount(), written);
     release_globally(&pasteboard);
 }

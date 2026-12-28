@@ -14,7 +14,7 @@ pub(crate) const PROVIDER: &str = "mistral";
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TranscribeConfig {
-    /// The model identifier, for example `voxtral-mini-transcribe-realtime-3-0`.
+    /// The model identifier, for example `voxtral-mini-transcribe-realtime-3-1`.
     /// It goes into the query of the WebSocket URL, so `model_id` checks its characters.
     #[serde(deserialize_with = "model_id")]
     pub(crate) model: String,
@@ -25,7 +25,7 @@ pub struct TranscribeConfig {
 impl Default for TranscribeConfig {
     fn default() -> Self {
         Self {
-            model: "voxtral-mini-transcribe-realtime-3-0".to_owned(),
+            model: "voxtral-mini-transcribe-realtime-3-1".to_owned(),
             target_streaming_delay_ms: 480,
         }
     }
@@ -75,7 +75,7 @@ impl Default for ChatConfig {
 /// The commented `[transcriber]` table of the settings template. It gives the default values.
 pub(crate) const TRANSCRIBER_TEMPLATE: &str = r#"[transcriber]
 provider = "mistral"                            # The speech provider.
-model = "voxtral-mini-transcribe-realtime-3-0"  # The realtime transcription model.
+model = "voxtral-mini-transcribe-realtime-3-1"  # The realtime transcription model.
 target_streaming_delay_ms = 480                 # The balance between delay and accuracy, in milliseconds.
 "#;
 
@@ -104,7 +104,7 @@ mod tests {
     {
         let longest = "a".repeat(255);
         for value in [
-            "voxtral-mini-transcribe-realtime-3-0",
+            "voxtral-mini-transcribe-realtime-3-1",
             "a",
             "ft:voxtral_mini.2",
             longest.as_str(),

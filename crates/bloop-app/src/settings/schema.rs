@@ -1,12 +1,13 @@
 //! The settings schema: the tables, their default values, and the validated values.
 //!
-//! Each key is optional, and each table rejects unknown keys. The newtypes check their values at parse time.
+//! Each key is optional, except `provider` when `[transcriber]` or `[chat]` exists. Each table rejects unknown keys.
+//! The newtypes check their values at parse time.
 //! Thus a `Settings` value is always valid.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use bloop_providers::{ChatConfig, TranscriberConfig};
+use bloop_providers::{ChatConfig, LexisConfig, TranscriberConfig};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -21,6 +22,7 @@ const SCHEMA: u64 = 1;
 pub(crate) struct Settings {
     pub(crate) dictation: Dictation,
     pub(crate) transcriber: TranscriberConfig,
+    pub(crate) lexis: LexisConfig,
     pub(crate) chat: ChatConfig,
     pub(crate) refine: Refine,
 }
@@ -34,6 +36,8 @@ struct File {
     dictation: Dictation,
     #[serde(default)]
     transcriber: TranscriberConfig,
+    #[serde(default)]
+    lexis: LexisConfig,
     #[serde(default)]
     chat: ChatConfig,
     #[serde(default)]
@@ -238,6 +242,7 @@ pub(crate) fn parse(text: &str) -> Result<Settings, Invalid> {
     Ok(Settings {
         dictation: file.dictation,
         transcriber: file.transcriber,
+        lexis: file.lexis,
         chat: file.chat,
         refine: file.refine,
     })

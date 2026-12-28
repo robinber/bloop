@@ -12,8 +12,11 @@ mod prompts;
 mod settings;
 mod worker;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io;
 use std::num::NonZeroU16;
+use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,7 +40,7 @@ use bloop_macos::workspace;
 use tokio::runtime::Builder;
 
 use crate::driver::Driver;
-use crate::hub::{CoreOptions, Hub, HubSnapshots};
+use crate::hub::{Hub, HubSnapshots};
 use crate::menu::{AppMenu, Facts, Lookups};
 use crate::settings::Paths;
 use crate::worker::Spawner;
@@ -56,63 +59,51 @@ fn core_port(value: Option<&OsStr>) -> Result<Option<NonZeroU16>, &'static str> 
         .transpose()
 }
 
-/// Reads a Core option that is off unless its variable is `1`. `error` names the variable.
-fn core_option(
+fn core_proofreading(
     port: Option<NonZeroU16>,
     value: Option<&OsStr>,
-    error: &'static str,
 ) -> Result<bool, &'static str> {
     match (port, value) {
         (_, None) => Ok(false),
         (Some(_), Some(v)) if v == "0" => Ok(false),
         (Some(_), Some(v)) if v == "1" => Ok(true),
-        _ => Err(error),
+        _ => Err("BLOOP_CORE_CORRECTION requires BLOOP_CORE_PORT and a value of 0 or 1"),
     }
 }
 
-fn core_proofreading(
-    port: Option<NonZeroU16>,
-    value: Option<&OsStr>,
-) -> Result<bool, &'static str> {
-    core_option(
-        port,
-        value,
-        "BLOOP_CORE_CORRECTION requires BLOOP_CORE_PORT and a value of 0 or 1",
-    )
-}
-
-/// The server must accept replacements: an older server rejects each dictation that carries them.
-fn core_replacements(
-    port: Option<NonZeroU16>,
-    value: Option<&OsStr>,
-) -> Result<bool, &'static str> {
-    core_option(
-        port,
-        value,
-        "BLOOP_CORE_REPLACEMENTS requires BLOOP_CORE_PORT and a value of 0 or 1",
-    )
-}
-
-/// Reads the Core override from the variables that `read` gives. Without a port, there is no override.
-fn core_override(
-    read: impl Fn(&str) -> Option<OsString>,
-) -> Result<Option<(NonZeroU16, CoreOptions)>, &'static str> {
-    let port = core_port(read("BLOOP_CORE_PORT").as_deref())?;
-    let options = CoreOptions {
-        proofreading: core_proofreading(port, read("BLOOP_CORE_CORRECTION").as_deref())?,
-        replacements: core_replacements(port, read("BLOOP_CORE_REPLACEMENTS").as_deref())?,
-    };
-    Ok(port.map(|port| (port, options)))
+/// Locks the file at `path`, because two Bloop processes would both record and paste.
+/// Fails when another process holds the lock. Returns `None` when the file is not available.
+fn lock_process(path: &Path) -> io::Result<Option<File>> {
+    match files::lock(path) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            tracing::error!("another Bloop process runs, this process stops");
+            eprintln!("bloop: another Bloop process runs, quit it first");
+            Err(error)
+        }
+        Err(error) => {
+            tracing::warn!(kind = ?error.kind(), "the lock file is not available, Bloop runs without it");
+            Ok(None)
+        }
+    }
 }
 
 fn main() -> ExitCode {
-    let core = match core_override(|name| std::env::var_os(name)) {
-        Ok(core) => core,
+    let port = match core_port(std::env::var_os("BLOOP_CORE_PORT").as_deref()) {
+        Ok(port) => port,
         Err(message) => {
             eprintln!("bloop: {message}");
             return ExitCode::FAILURE;
         }
     };
+    let proofreading =
+        match core_proofreading(port, std::env::var_os("BLOOP_CORE_CORRECTION").as_deref()) {
+            Ok(enabled) => enabled,
+            Err(message) => {
+                eprintln!("bloop: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("bloop: main does not run on the main thread");
         return ExitCode::FAILURE;
@@ -122,6 +113,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     tracing::info!("Bloop starts");
+    let Some(paths) = Paths::in_home() else {
+        tracing::error!("the home folder is unknown");
+        return ExitCode::FAILURE;
+    };
+    // `_lock` keeps the lock until `main` returns.
+    let Ok(_lock) = lock_process(&paths.lock) else {
+        return ExitCode::FAILURE;
+    };
     let runtime = match Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -141,12 +140,8 @@ fn main() -> ExitCode {
     if !missing.is_empty() {
         tracing::warn!(?missing, "permissions are missing");
     }
-    let Some(paths) = Paths::in_home() else {
-        tracing::error!("the home folder is unknown");
-        return ExitCode::FAILURE;
-    };
-    let hub = Rc::new(if let Some((port, options)) = core {
-        Hub::start_core(paths, port, options)
+    let hub = Rc::new(if let Some(port) = port {
+        Hub::start_core(paths, port, proofreading)
     } else {
         let defaults = prompts::default_lists(|id| workspace::app_name(id).is_some());
         Hub::start(paths, &Keychain, CORRECTION_LIMIT, defaults)
@@ -179,6 +174,7 @@ fn main() -> ExitCode {
     }
     let facts = Facts {
         missing,
+        microphone: permissions::microphone_allowed,
         tap: tap.is_some(),
         key: hub.key_error(),
     };
@@ -187,8 +183,7 @@ fn main() -> ExitCode {
         running: workspace::running_apps,
         choose: Box::new(move || workspace::choose_app(mtm)),
     };
-    let menu = AppMenu::new(Rc::clone(&hub), facts, lookups);
-    let _menu = StatusMenu::new(mtm, Box::new(menu));
+    let _menu = StatusMenu::new(mtm, Box::new(AppMenu::new(Rc::clone(&hub), facts, lookups)));
     events::set_handler(mtm, move |event| {
         hub.note(&event);
         driver.handle(event);
@@ -206,10 +201,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CoreOptions, OsStr, OsString, core_override, core_port, core_proofreading,
-        core_replacements,
-    };
+    use super::{OsStr, core_port, core_proofreading};
 
     #[test]
     fn proofreading_requires_an_explicit_local_port_and_opt_in() {
@@ -220,44 +212,6 @@ mod tests {
         assert_eq!(core_proofreading(port, Some(OsStr::new("1"))), Ok(true));
         assert!(core_proofreading(None, Some(OsStr::new("1"))).is_err());
         assert!(core_proofreading(port, Some(OsStr::new("yes"))).is_err());
-        assert_eq!(core_replacements(port, None), Ok(false));
-        assert_eq!(core_replacements(port, Some(OsStr::new("1"))), Ok(true));
-        assert!(core_replacements(None, Some(OsStr::new("1"))).is_err());
-        assert!(core_replacements(port, Some(OsStr::new("yes"))).is_err());
-    }
-
-    #[test]
-    fn the_core_override_needs_a_port_and_reads_each_option() {
-        let read = |values: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                values
-                    .iter()
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| OsString::from(value))
-            }
-        };
-
-        assert_eq!(core_override(read(&[])), Ok(None));
-        assert_eq!(
-            core_override(read(&[("BLOOP_CORE_PORT", "8765")])),
-            Ok(Some((8765.try_into().unwrap(), CoreOptions::default())))
-        );
-        assert_eq!(
-            core_override(read(&[
-                ("BLOOP_CORE_PORT", "8765"),
-                ("BLOOP_CORE_CORRECTION", "1"),
-                ("BLOOP_CORE_REPLACEMENTS", "1"),
-            ])),
-            Ok(Some((
-                8765.try_into().unwrap(),
-                CoreOptions {
-                    proofreading: true,
-                    replacements: true,
-                }
-            )))
-        );
-        assert!(core_override(read(&[("BLOOP_CORE_REPLACEMENTS", "1")])).is_err());
-        assert!(core_override(read(&[("BLOOP_CORE_PORT", "0")])).is_err());
     }
 
     #[test]

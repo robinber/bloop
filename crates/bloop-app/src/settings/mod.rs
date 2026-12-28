@@ -35,6 +35,8 @@ pub(crate) struct Paths {
     /// The folder of the prompt files of the user.
     pub(crate) prompts: PathBuf,
     pub(crate) dictionary: PathBuf,
+    /// The empty file that the Bloop process locks, so that a second process does not run.
+    pub(crate) lock: PathBuf,
 }
 
 impl Paths {
@@ -49,6 +51,7 @@ impl Paths {
             config: folder.join("config.toml"),
             prompts: folder.join("prompts"),
             dictionary: folder.join("dictionary.toml"),
+            lock: folder.join("bloop.lock"),
         }
     }
 }
@@ -65,6 +68,8 @@ pub(crate) enum Invalid {
     Parse { line: Option<usize> },
     /// The `schema` value is not 1.
     Schema { line: Option<usize> },
+    /// The file is missing or empty, although this process read its content before.
+    Lost,
 }
 
 impl From<FileError> for Invalid {
@@ -87,6 +92,8 @@ pub(crate) enum Change {
     Model(String),
     /// `[dictation] hold_ms`.
     Hold(HoldMs),
+    /// `[lexis] enabled`: `true` when the Lexis server transcribes.
+    Lexis(bool),
     /// `[refine.apps]`: adds `app` to the list of `prompt`, and removes it from every other list.
     AddApp { prompt: PromptName, app: AppId },
     /// `[refine.apps]`: removes `app` from the list of `prompt`.
@@ -184,7 +191,7 @@ mod tests {
         let text = fs::read_to_string(&paths.dictionary).unwrap();
         assert_eq!(text, dictionary::TEMPLATE);
         assert_eq!(
-            dictionary::parse(&text).unwrap().written_forms(),
+            dictionary::parse(&text).unwrap().terms().vocabulary,
             [] as [String; 0]
         );
         fs::remove_dir_all(&dir).unwrap();
@@ -278,7 +285,7 @@ mod tests {
         write(&path, &Change::Correction(true), &AppLists::new()).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            template().replace("enabled = false ", "enabled = true  ")
+            template().replace("[refine]\nenabled = false ", "[refine]\nenabled = true  ")
         );
         assert!(read(&path).unwrap().unwrap().refine.enabled);
 

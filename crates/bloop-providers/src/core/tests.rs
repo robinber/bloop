@@ -213,6 +213,25 @@ async fn only_requested_successful_proofreading_can_change_the_text() {
 }
 
 #[tokio::test]
+async fn a_closed_port_or_a_connection_that_ends_before_the_handshake_is_a_network_failure() {
+    let (transcriber, listener) = listen().await;
+    // An SSH tunnel accepts the connection, then closes it when the server does not run.
+    let server = async { drop(listener.accept().await.unwrap()) };
+    let client = async { transcriber.start(options(&[])).await.err() };
+    let (error, ()) = timeout(LIMIT, async { tokio::join!(client, server) })
+        .await
+        .unwrap();
+    assert_eq!(error, Some(ProviderError::Network));
+
+    drop(listener);
+    let error = timeout(LIMIT, transcriber.start(options(&[])))
+        .await
+        .unwrap()
+        .err();
+    assert_eq!(error, Some(ProviderError::Network));
+}
+
+#[tokio::test]
 async fn dropping_a_session_cancels_the_connection() {
     let (transcriber, listener) = listen().await;
     let server = async {

@@ -33,7 +33,8 @@ The workspace manifests are the source of truth. When they change, update this s
 - Platform: macOS on arm64 only. Do not infer support for other targets.
 - Features: no package declares a Cargo feature.
 - Lint floor: the rust-strict starter policy (`references/project-setup.md`, section 3) in `[workspace.lints]`,
-  plus `raw_borrows_via_references`. Every member inherits it with `[lints] workspace = true`. Do not weaken it.
+  plus `raw_borrows_via_references` and `rust_2018_idioms`. Every member inherits it with `[lints] workspace = true`.
+  Do not weaken it.
 - Formatting: `rustfmt.toml` with `style_edition = "2024"`. `clippy.toml` allows `unwrap`, `expect`, `panic`, and `dbg` in tests only.
 - Gates before each commit:
   - `cargo fmt --all --check`
@@ -79,7 +80,8 @@ The workspace manifests are the source of truth. When they change, update this s
     on its `NSNotificationCenter`, and `NSRunningApplication`.
   - Core Animation layers and animations.
   - Core Graphics event taps and posted events: `CGEventTapCreate`, `CGEventTapEnable`, `CGEventPost`,
-    `CGEventSourceCounterForEventType`, and the run loop source of the tap in `kCFRunLoopCommonModes`.
+    `CGEventSourceCounterForEventType`, `CGEventSourceKeyState`, and the run loop source of the tap
+    in `kCFRunLoopCommonModes`.
   - `IsSecureEventInputEnabled`, Accessibility and Input Monitoring permission checks, Keychain access,
     and the main dispatch queue.
   - The AVFoundation microphone authorization status and request.
@@ -116,12 +118,12 @@ Documentation-only changes do not require new tests.
 | `crates/bloop-core/src/session.rs` | Event sequences, command order, stale generations, and job cleanup |
 | `crates/bloop-core/src/pipeline.rs` and `crates/bloop-core/src/steps/` | Fake providers: empty transcript, text steps, and fallback after a failed correction |
 | Streaming ports, audio queue, converter, driver, and worker | Ordered audio, conversion and flush, finish, retry after a failed finish, cancellation, full queue, failure, and stale results |
-| `crates/bloop-app/src/files.rs` and `crates/bloop-app/src/settings/` | Bounded reads, valid defaults, comment preservation, overlapping writers, and cleanup after a failed write |
+| `crates/bloop-app/src/files.rs` and `crates/bloop-app/src/settings/` | Bounded reads, valid defaults, comment preservation, overlapping writers, cleanup after a failed write, and one holder of the process lock |
 | `crates/bloop-app/src/hub.rs` | Temporary folders and a fake `SecretStore`: refresh, invalid files, snapshot isolation, chat model reuse, and menu writes |
 | Provider logging and text-bearing `Debug` implementations | Sentinel values must not appear in logs or debug output |
 | `crates/bloop-macos/src/paste.rs` and `crates/bloop-macos/src/paste/clipboard.rs` | Transaction tests and manual checks: target checks, one paste per generation, delayed restore, cancellation, and changed ownership |
 | Application shutdown: `main.rs`, `events.rs`, `app.rs`, and menu quit | Cleanup after the run loop, disabled late callbacks, and manual quit during a pending clipboard transaction |
-| `crates/bloop-macos/src/keys.rs` | Manual checks: hold threshold, combinations, and Escape blocking |
+| `crates/bloop-macos/src/keys.rs` | Manual checks: hold threshold, combinations, Escape blocking, and a missed release |
 | `crates/bloop-macos/src/menu.rs` | Action/tag tests and manual checks: refresh, checkmarks, submenus, ⌘Q, and file links |
 
 ### Documentation

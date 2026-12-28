@@ -1,7 +1,7 @@
 //! The content of the status menu: the status lines, "Correct text", the lists, and the menu actions.
 //!
 //! Each time the menu opens, `AppMenu` refreshes the settings hub, looks up the names of the listed applications and
-//! the open applications outside the hub borrow, and builds the model with the pure function `build`.
+//! the open applications outside the hub borrow, and builds the model with `build`.
 //! The status lines give the file and the line of an error, never the file content.
 //! `AppKit` calls `AppMenu` from Objective-C, thus nothing here panics. A failed borrow logs an error.
 //! "Choose…" runs a modal file panel. `AppMenu` holds no borrow while it runs, because events keep arriving.
@@ -28,6 +28,8 @@ const HOLDS: [u64; 4] = [150, 220, 300, 400];
 pub(crate) struct Facts {
     /// The permissions that are missing at start. macOS can keep the old result until Bloop starts again.
     pub(crate) missing: Vec<Permission>,
+    /// Reads the microphone permission, which the user can refuse after the start.
+    pub(crate) microphone: fn() -> bool,
     /// `true` when the event tap operates.
     pub(crate) tap: bool,
     /// The error of the transcription API key at start.
@@ -47,6 +49,8 @@ pub(crate) enum Action {
     Model(String),
     /// Selects the hold time of the dictation key.
     Hold(HoldMs),
+    /// Selects the transcription: `true` for the Lexis server, `false` for the provider of `[transcriber]`.
+    Lexis(bool),
     /// Adds an application to the list of a prompt, and removes it from the other lists.
     AddApp {
         prompt: PromptName,
@@ -220,6 +224,10 @@ impl MenuSource for AppMenu {
                 tracing::info!(hold_ms = hold.get(), "the menu selected a hold time");
                 self.hub.set(&Change::Hold(hold));
             }
+            Action::Lexis(on) => {
+                tracing::info!(lexis = on, "the menu selected the transcription");
+                self.hub.set(&Change::Lexis(on));
+            }
             Action::AddApp { prompt, app } => {
                 tracing::info!(
                     prompt = prompt.as_str(),
@@ -250,17 +258,16 @@ impl MenuSource for AppMenu {
 pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, Vec<Action>) {
     let mut menu = Builder::default();
     status(&mut menu, facts, view);
-    if let Some(core) = view.core {
-        menu.status(match (core.proofreading, core.replacements) {
-            (true, true) => "Core · French · Proofreading · Replacements",
-            (true, false) => "Core · French · Proofreading",
-            (false, true) => "Core · French · No chat · Replacements",
-            (false, false) => "Core · French · No chat",
+    if let Some(lexis) = &view.lexis {
+        menu.status(if lexis.proofreading {
+            "Lexis · French · Proofreading"
+        } else {
+            "Lexis · French · No chat"
         });
     }
     menu.items.push(MenuItem::Separator);
     if let Ok(summary) = &view.settings {
-        if view.core.is_none() {
+        if view.lexis.is_none() {
             menu.toggle("Correct text", Action::ToggleCorrection, summary.correction);
             prompt_menu(&mut menu, view, &summary.prompt, apps);
             menu.choice(
@@ -282,6 +289,15 @@ pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, 
             |hold| format!("{} ms", hold.get()),
             Action::Hold,
         );
+        if !view.lexis.is_some_and(|lexis| lexis.fixed) {
+            menu.choice(
+                "Transcription",
+                &[false, true],
+                &view.lexis.is_some(),
+                |lexis| if *lexis { "Lexis" } else { "Mistral" }.to_owned(),
+                Action::Lexis,
+            );
+        }
         menu.items.push(MenuItem::Separator);
     }
     menu.action("Copy last result".to_owned(), Action::CopyLastResult);
@@ -371,25 +387,36 @@ fn add_items(menu: &mut Builder, apps: &AppNames, prompt: &PromptName, list: &[A
 /// Adds the status lines: the missing permissions and the API key, which need a restart, then the file errors.
 /// When nothing needs action, the line says how to dictate.
 fn status(menu: &mut Builder, facts: &Facts, view: &View) {
-    for &permission in &facts.missing {
+    let refused = !facts.missing.contains(&Permission::Microphone) && !(facts.microphone)();
+    let microphone = refused.then_some(Permission::Microphone);
+    for permission in facts.missing.iter().copied().chain(microphone) {
         menu.action(
             permission_title(permission).to_owned(),
             Action::OpenPermission(permission),
         );
     }
-    if let Some(error) = facts.key {
-        menu.status(key_title(error));
-    }
-    if view.key_refused {
-        menu.status("The provider refused the API key");
+    if view.lexis.is_none() {
+        if let Some(error) = facts.key {
+            menu.status(key_title(error));
+        }
+        if view.key_refused {
+            menu.status("The provider refused the API key");
+        }
     }
     if !menu.items.is_empty() {
         menu.status("Then open Bloop again");
     } else if !facts.tap {
         menu.status("Open Bloop again to use the dictation key");
     }
+    if view.lexis.is_some_and(|lexis| lexis.unreachable) {
+        menu.status("Lexis did not answer the last dictation");
+    }
     if let Err(error) = &view.settings {
         menu.action(config_title(*error), Action::OpenConfig);
+    }
+    if view.language_refused {
+        let title = "config.toml: Lexis needs language = \"fr\"".to_owned();
+        menu.action(title, Action::OpenConfig);
     }
     for (name, error) in view.prompt.iter().chain(&view.routed) {
         menu.action(prompt_title(name, *error), Action::OpenPrompts);
@@ -425,6 +452,7 @@ fn config_title(error: settings::Invalid) -> String {
         }
         Invalid::TooLarge => "config.toml: file too large".to_owned(),
         Invalid::Unreadable(_) => "config.toml: file not readable".to_owned(),
+        Invalid::Lost => "config.toml: missing or empty, restore its content".to_owned(),
     }
 }
 

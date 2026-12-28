@@ -5,11 +5,10 @@
 //! When the file does not exist at start, Bloop writes a commented empty dictionary.
 //! The errors and the log never contain the file content, because a parser message can quote an entry.
 
+use std::collections::HashSet;
 use std::io;
 
-use std::collections::HashSet;
-
-use bloop_core::dictionary::{Dictionary, DictionaryEntry, heard_key};
+use bloop_core::dictionary::{Dictionary, DictionaryEntry};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -28,7 +27,7 @@ pub(crate) const TEMPLATE: &str = r##"# Bloop dictionary: the names and terms th
 
 # [[entry]]
 # heard = "obj c 2"           # Optional: what the speech model writes instead. One form, or a list: ["obj c 2", "object c 2"].
-# written = "objc2"           # A Core server that accepts replacements writes this form in place of each heard form.
+# written = "objc2"           # A Lexis server writes this form in place of each heard form.
 "##;
 
 /// Why the dictionary file is invalid. It contains no file content.
@@ -68,23 +67,35 @@ struct File {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
-    heard: Option<Spanned<toml::Value>>,
+    heard: Option<Spanned<Heard>>,
     written: Spanned<String>,
 }
 
-/// Returns the heard forms of a `heard` value: one string, or a list of strings.
-fn heard_forms(value: toml::Value) -> Option<Vec<String>> {
-    match value {
-        toml::Value::String(form) => Some(vec![form]),
-        toml::Value::Array(forms) => forms
-            .into_iter()
-            .map(|form| match form {
-                toml::Value::String(form) => Some(form),
-                _ => None,
-            })
-            .collect(),
-        _ => None,
+/// A `heard` value: one form, or a list of forms.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Heard {
+    One(String),
+    List(Vec<String>),
+}
+
+impl From<Heard> for Vec<String> {
+    fn from(heard: Heard) -> Self {
+        match heard {
+            Heard::One(form) => vec![form],
+            Heard::List(forms) => forms,
+        }
     }
+}
+
+/// Returns the form that identifies `heard`: lowercase, with each run of whitespace as one space.
+/// Two heard forms with the same key are the same form for a replacement.
+fn heard_key(heard: &str) -> String {
+    heard
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Returns the dictionary of a valid file. The error gives the line, never the entry or the parser message.
@@ -106,7 +117,7 @@ pub(crate) fn parse(text: &str) -> Result<Dictionary, Invalid> {
             let mut heard = Vec::new();
             if let Some(value) = entry.heard {
                 let line = line(text, value.span().start);
-                heard = heard_forms(value.into_inner()).ok_or(Invalid::Parse { line })?;
+                heard = value.into_inner().into();
                 for form in &heard {
                     if !form.chars().any(char::is_alphanumeric) {
                         return Err(Invalid::EmptyHeard { line });
@@ -143,7 +154,7 @@ written = "rustfmt"
     fn a_valid_file_gives_its_written_forms_in_order() {
         let dictionary = parse(VALID).unwrap();
 
-        assert_eq!(dictionary.written_forms(), ["objc2", "rustfmt"]);
+        assert_eq!(dictionary.terms().vocabulary, ["objc2", "rustfmt"]);
         assert_eq!(format!("{dictionary:?}"), "Dictionary { entries: 2 }");
     }
 
@@ -151,12 +162,15 @@ written = "rustfmt"
     fn an_entry_without_a_heard_form_is_valid() {
         let dictionary = parse("[[entry]]\nwritten = \"Voxtral\"\n").unwrap();
 
-        assert_eq!(dictionary.written_forms(), ["Voxtral"]);
+        assert_eq!(dictionary.terms().vocabulary, ["Voxtral"]);
     }
 
     #[test]
     fn the_template_is_an_empty_dictionary() {
-        assert_eq!(parse(TEMPLATE).unwrap().written_forms(), [] as [String; 0]);
+        assert_eq!(
+            parse(TEMPLATE).unwrap().terms().vocabulary,
+            [] as [String; 0]
+        );
     }
 
     #[test]
@@ -168,14 +182,14 @@ written = "rustfmt"
             .collect();
 
         assert_eq!(
-            parse(&examples.join("\n")).unwrap().written_forms(),
+            parse(&examples.join("\n")).unwrap().terms().vocabulary,
             ["Tokio", "objc2"]
         );
     }
 
     #[test]
     fn a_file_without_entries_gives_an_empty_dictionary() {
-        assert_eq!(parse("").unwrap().written_forms(), [] as [String; 0]);
+        assert_eq!(parse("").unwrap().terms().vocabulary, [] as [String; 0]);
     }
 
     #[test]
@@ -236,7 +250,8 @@ written = "rustfmt"
 
         let pairs: Vec<(String, String)> = parse(text)
             .unwrap()
-            .replacements()
+            .terms()
+            .replacements
             .into_iter()
             .map(|pair| (pair.heard, pair.written))
             .collect();

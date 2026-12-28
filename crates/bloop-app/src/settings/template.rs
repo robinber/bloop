@@ -1,9 +1,9 @@
 //! The commented settings file that Bloop writes when `config.toml` does not exist.
 
-use bloop_providers::{ChatConfig, TranscriberConfig};
+use bloop_providers::{ChatConfig, LexisConfig, TranscriberConfig};
 
 /// The header, `schema`, and the `[dictation]` table.
-const HEAD: &str = r#"# Bloop settings. Each key is optional: a missing key has the value below.
+const HEAD: &str = r#"# Bloop settings. A missing key has the value below. Only "provider" is required, when its table exists.
 # A choice in the Bloop menu changes its key in this file. Bloop keeps your comments.
 
 schema = 1                    # The version of this file format.
@@ -32,6 +32,7 @@ pub(crate) fn template() -> String {
     [
         HEAD,
         TranscriberConfig::template(),
+        LexisConfig::template(),
         ChatConfig::template(),
         REFINE,
     ]
@@ -64,6 +65,7 @@ mod tests {
         let text = template();
 
         assert!(text.contains("\n\n[transcriber]\n"), "{text}");
+        assert!(text.contains("\n\n[lexis]\n"), "{text}");
         assert!(text.contains("\n\n[chat]\n"), "{text}");
         assert!(text.contains("\n\n[refine]\n"), "{text}");
         assert!(!text.contains("\n\n\n"), "{text}");

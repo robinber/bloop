@@ -38,15 +38,24 @@ impl fmt::Debug for Replacement {
     }
 }
 
-/// Returns the form that identifies `heard`: lowercase, with each run of whitespace as one space.
-/// Two heard forms with the same key are the same form for a replacement.
-#[must_use]
-pub fn heard_key(heard: &str) -> String {
-    heard
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ")
+/// What a transcription session takes from the dictionary.
+///
+/// `Debug` shows only the number of terms, never their text.
+#[derive(Clone, Default)]
+pub struct Terms {
+    /// The written forms, for `TranscriptionOptions::vocabulary`, in entry order and without repeats.
+    pub vocabulary: Vec<String>,
+    /// One pair for each heard form, for `TranscriptionOptions::replacements`, in entry order.
+    pub replacements: Vec<Replacement>,
+}
+
+impl fmt::Debug for Terms {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Terms")
+            .field("vocabulary", &self.vocabulary.len())
+            .field("replacements", &self.replacements.len())
+            .finish()
+    }
 }
 
 /// The entries of the dictionary, in file order.
@@ -63,33 +72,29 @@ impl Dictionary {
         Self { entries }
     }
 
-    /// Returns the written forms for `TranscriptionOptions::vocabulary`, in entry order.
-    /// A written form that occurs again is not repeated.
+    /// Returns the terms of a transcription session.
     #[must_use]
-    pub fn written_forms(&self) -> Vec<String> {
+    pub fn terms(&self) -> Terms {
         let mut seen = HashSet::new();
-        self.entries
-            .iter()
-            .map(|entry| entry.written.as_str())
-            .filter(|written| seen.insert(*written))
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// Returns one pair for each heard form, for `TranscriptionOptions::replacements`, in entry order.
-    /// A heard form whose [`heard_key`] occurs again keeps its first written form.
-    #[must_use]
-    pub fn replacements(&self) -> Vec<Replacement> {
-        let mut seen = HashSet::new();
-        self.entries
-            .iter()
-            .flat_map(|entry| entry.heard.iter().map(move |heard| (heard, entry)))
-            .filter(|(heard, _)| seen.insert(heard_key(heard)))
-            .map(|(heard, entry)| Replacement {
-                heard: heard.clone(),
-                written: entry.written.clone(),
-            })
-            .collect()
+        Terms {
+            vocabulary: self
+                .entries
+                .iter()
+                .map(|entry| entry.written.as_str())
+                .filter(|written| seen.insert(*written))
+                .map(str::to_owned)
+                .collect(),
+            replacements: self
+                .entries
+                .iter()
+                .flat_map(|entry| {
+                    entry.heard.iter().map(|heard| Replacement {
+                        heard: heard.clone(),
+                        written: entry.written.clone(),
+                    })
+                })
+                .collect(),
+        }
     }
 }
 
@@ -103,7 +108,7 @@ impl fmt::Debug for Dictionary {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dictionary, DictionaryEntry, Replacement, heard_key};
+    use super::{Dictionary, DictionaryEntry, Replacement};
 
     fn entry(heard: &[&str], written: &str) -> DictionaryEntry {
         DictionaryEntry {
@@ -122,7 +127,10 @@ mod tests {
             entry(&["rust format"], "rustfmt"),
         ]);
 
-        assert_eq!(dictionary.written_forms(), ["objc2", "rustfmt", "Voxtral"]);
+        assert_eq!(
+            dictionary.terms().vocabulary,
+            ["objc2", "rustfmt", "Voxtral"]
+        );
     }
 
     #[test]
@@ -134,7 +142,8 @@ mod tests {
         ]);
 
         let pairs: Vec<(String, String)> = dictionary
-            .replacements()
+            .terms()
+            .replacements
             .into_iter()
             .map(|pair| (pair.heard, pair.written))
             .collect();
@@ -150,28 +159,11 @@ mod tests {
     }
 
     #[test]
-    fn a_heard_form_that_occurs_again_keeps_its_first_written_form() {
-        let dictionary = Dictionary::new(vec![
-            entry(&["Rust  FMT"], "rustfmt"),
-            entry(&["rust fmt", "obj c 2"], "objc2"),
-        ]);
-
-        let written: Vec<String> = dictionary
-            .replacements()
-            .into_iter()
-            .map(|pair| pair.written)
-            .collect();
-
-        assert_eq!(written, ["rustfmt", "objc2"]);
-        assert_eq!(heard_key(" Rust\t FMT "), "rust fmt");
-    }
-
-    #[test]
     fn an_empty_dictionary_has_no_written_forms_and_no_replacements() {
         let dictionary = Dictionary::new(Vec::new());
 
-        assert_eq!(dictionary.written_forms(), [] as [String; 0]);
-        assert_eq!(dictionary.replacements(), [] as [Replacement; 0]);
+        assert_eq!(dictionary.terms().vocabulary, [] as [String; 0]);
+        assert_eq!(dictionary.terms().replacements, [] as [Replacement; 0]);
     }
 
     #[test]
@@ -182,6 +174,10 @@ mod tests {
         let debug = format!("{dictionary:?}");
 
         assert_eq!(debug, "Dictionary { entries: 2 }");
+        assert_eq!(
+            format!("{:?}", dictionary.terms()),
+            "Terms { vocabulary: 2, replacements: 1 }"
+        );
     }
 
     #[test]

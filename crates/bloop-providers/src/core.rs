@@ -13,7 +13,51 @@ use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, transport_error};
+use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, receive, transport_error};
+
+/// The default local port of the server, or of the SSH tunnel to it.
+const PORT: NonZeroU16 = match NonZeroU16::new(8765) {
+    Some(port) => port,
+    None => NonZeroU16::MIN,
+};
+
+/// The `[lexis]` table of the settings file: the transcription by a Lexis server.
+/// A missing key has its default value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LexisConfig {
+    /// `true` when the Lexis server transcribes instead of the provider of `[transcriber]`.
+    pub enabled: bool,
+    /// The local port of the server, or of the SSH tunnel to it.
+    pub port: NonZeroU16,
+    /// `true` to ask the server to correct the transcript.
+    pub proofread: bool,
+}
+
+impl LexisConfig {
+    /// The commented `[lexis]` table with its default values, for the settings template.
+    #[must_use]
+    pub fn template() -> &'static str {
+        TEMPLATE
+    }
+}
+
+impl Default for LexisConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: PORT,
+            proofread: false,
+        }
+    }
+}
+
+/// The commented `[lexis]` table of the settings template. It gives the default values.
+const TEMPLATE: &str = r#"[lexis]
+enabled = false               # Lexis transcribes instead of [transcriber]: "Transcription" in the menu.
+port = 8765                   # The local port of the Lexis server, or of the SSH tunnel to it.
+proofread = false             # The correction by the Lexis server. The server needs a correction model.
+"#;
 
 pub(crate) struct Core {
     pub(crate) port: NonZeroU16,
@@ -109,7 +153,7 @@ impl Session {
 
     async fn read(&mut self) -> Result<Event, ProviderError> {
         loop {
-            if let Some(event) = decode(self.ws.next().await, &self.id)? {
+            if let Some(event) = decode(receive(&mut self.ws).await?, &self.id)? {
                 return Ok(event);
             }
         }
