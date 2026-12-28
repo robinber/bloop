@@ -12,6 +12,8 @@ mod prompts;
 mod settings;
 mod worker;
 
+use std::ffi::OsStr;
+use std::num::NonZeroU16;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -43,7 +45,45 @@ use crate::worker::Spawner;
 /// The time limit of each correction request, including its response body.
 const CORRECTION_LIMIT: Duration = Duration::from_secs(8);
 
+/// Invalid overrides fail at startup. They must never select the cloud provider.
+fn core_port(value: Option<&OsStr>) -> Result<Option<NonZeroU16>, &'static str> {
+    value
+        .map(|port| {
+            port.to_str()
+                .and_then(|value| value.parse().ok())
+                .ok_or("BLOOP_CORE_PORT must be a port number from 1 to 65535")
+        })
+        .transpose()
+}
+
+fn core_proofreading(
+    port: Option<NonZeroU16>,
+    value: Option<&OsStr>,
+) -> Result<bool, &'static str> {
+    match (port, value) {
+        (_, None) => Ok(false),
+        (Some(_), Some(v)) if v == "0" => Ok(false),
+        (Some(_), Some(v)) if v == "1" => Ok(true),
+        _ => Err("BLOOP_CORE_CORRECTION requires BLOOP_CORE_PORT and a value of 0 or 1"),
+    }
+}
+
 fn main() -> ExitCode {
+    let port = match core_port(std::env::var_os("BLOOP_CORE_PORT").as_deref()) {
+        Ok(port) => port,
+        Err(message) => {
+            eprintln!("bloop: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let proofreading =
+        match core_proofreading(port, std::env::var_os("BLOOP_CORE_CORRECTION").as_deref()) {
+            Ok(enabled) => enabled,
+            Err(message) => {
+                eprintln!("bloop: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("bloop: main does not run on the main thread");
         return ExitCode::FAILURE;
@@ -76,8 +116,12 @@ fn main() -> ExitCode {
         tracing::error!("the home folder is unknown");
         return ExitCode::FAILURE;
     };
-    let defaults = prompts::default_lists(|id| workspace::app_name(id).is_some());
-    let hub = Rc::new(Hub::start(paths, &Keychain, CORRECTION_LIMIT, defaults));
+    let hub = Rc::new(if let Some(port) = port {
+        Hub::start_core(paths, port, proofreading)
+    } else {
+        let defaults = prompts::default_lists(|id| workspace::app_name(id).is_some());
+        Hub::start(paths, &Keychain, CORRECTION_LIMIT, defaults)
+    });
     let _sleep = SleepObserver::new(mtm);
 
     let sink: Arc<dyn EventSink> = Arc::new(MainSink);
@@ -129,4 +173,32 @@ fn main() -> ExitCode {
     // A name lookup in the blocking pool cannot stop. The drop of the runtime would wait for it.
     runtime.shutdown_background();
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OsStr, core_port, core_proofreading};
+
+    #[test]
+    fn proofreading_requires_an_explicit_local_port_and_opt_in() {
+        let port = core_port(Some(OsStr::new("8765"))).unwrap();
+        assert_eq!(core_proofreading(None, None), Ok(false));
+        assert_eq!(core_proofreading(port, None), Ok(false));
+        assert_eq!(core_proofreading(port, Some(OsStr::new("0"))), Ok(false));
+        assert_eq!(core_proofreading(port, Some(OsStr::new("1"))), Ok(true));
+        assert!(core_proofreading(None, Some(OsStr::new("1"))).is_err());
+        assert!(core_proofreading(port, Some(OsStr::new("yes"))).is_err());
+    }
+
+    #[test]
+    fn only_a_missing_core_port_selects_the_default_provider() {
+        assert_eq!(core_port(None), Ok(None));
+        assert_eq!(
+            core_port(Some(OsStr::new("8765"))).unwrap().unwrap().get(),
+            8765
+        );
+        for value in ["", "none", "0", "65536", "127.0.0.1:8765"] {
+            assert!(core_port(Some(OsStr::new(value))).is_err());
+        }
+    }
 }

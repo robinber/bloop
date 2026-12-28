@@ -10,28 +10,18 @@ use bloop_core::ports::ai::{self, BoxFuture, TranscriptionOptions, Transcription
 use futures_util::{FutureExt as _, SinkExt as _, StreamExt as _};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use tokio::net::TcpStream;
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
-use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config};
 
 use super::TranscribeConfig;
 use crate::http;
+use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, transport_error};
 
 const URL: &str = "wss://api.mistral.ai/v1/audio/transcriptions/realtime";
-
-/// The largest provider frame and message that the adapter accepts. It bounds the receive buffer.
-const MAX_MESSAGE_SIZE: usize = 1 << 20;
-
-/// The largest number of provider messages that one `send_audio` reads before it sends the audio.
-/// Thus a flood of provider events cannot keep the send synchronous and block its time limit.
-const DRAIN_LIMIT: usize = 64;
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The Voxtral realtime transcriber. Each session opens its own connection.
 #[derive(Debug)]
@@ -305,35 +295,6 @@ fn unexpected(event: &ServerEvent) -> ProviderError {
         tracing::warn!(?event, "the provider sent an unexpected event");
     }
     ProviderError::InvalidResponse
-}
-
-/// Maps a WebSocket error without a log of its content: an HTTP refusal contains the response headers and body.
-fn transport_error(error: WsError) -> ProviderError {
-    match error {
-        WsError::Http(response) => {
-            let status = response.status().as_u16();
-            tracing::warn!(status, "the provider refused the connection");
-            http::status_error(status)
-        }
-        WsError::Io(_)
-        | WsError::Tls(_)
-        | WsError::ConnectionClosed
-        | WsError::AlreadyClosed
-        | WsError::WriteBufferFull(_)
-        | WsError::Url(_)
-        | WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
-            tracing::warn!("the provider connection failed");
-            ProviderError::Network
-        }
-        WsError::Protocol(_)
-        | WsError::Capacity(_)
-        | WsError::Utf8(_)
-        | WsError::AttackAttempt
-        | WsError::HttpFormat(_) => {
-            tracing::warn!("the provider broke the WebSocket protocol");
-            ProviderError::InvalidResponse
-        }
-    }
 }
 
 #[cfg(test)]
