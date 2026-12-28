@@ -1,10 +1,10 @@
 //! `Paster`: target check, pasteboard, and Command-V. It operates on the main thread.
 //!
-//! Before the paste, Bloop saves the clipboard. The save can wait for another application, thus
-//! the target check comes after it. The pasteboard item supplies its text only when the target
-//! application reads it. 300 ms after this read, Bloop restores the saved clipboard if nobody
-//! changed it, then reports `Landed`. Without a read within one second, the item becomes a normal
-//! text item and the result is `Fallback(NotRead)`.
+//! Before the paste, Bloop runs the target check and saves the clipboard. The save can wait for
+//! another application, thus the check runs again after it. The pasteboard item supplies its text
+//! only when the target application reads it. 300 ms after this read, Bloop restores the saved
+//! clipboard if nobody changed it, then reports `Landed`. Without a read within one second, the
+//! item becomes a normal text item and the result is `Fallback(NotRead)`.
 //!
 //! A new paste first ends the previous transaction and restores its saved clipboard, including
 //! during the delay after a read. Thus the new paste saves the content of the user, not the item
@@ -28,8 +28,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardItem, NSPasteboardItemDataProvider, NSPasteboardType,
-    NSRunningApplication, NSWorkspace,
+    NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardItemDataProvider,
+    NSPasteboardType, NSRunningApplication, NSWorkspace,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
@@ -85,7 +85,7 @@ impl Paster {
         }
     }
 
-    /// Saves the clipboard, runs the target check, writes the item, and posts Command-V.
+    /// Runs the target check, saves the clipboard, writes the item, and posts Command-V.
     ///
     /// Returns the reason of a failed check. Then Bloop wrote no item and posted no paste command.
     fn paste(&mut self, generation: Generation, text: &FinalText) -> Result<(), FallbackReason> {
@@ -93,9 +93,15 @@ impl Paster {
         if let Some(previous) = self.provider.take() {
             previous.abandon(&pasteboard);
         }
+        let recorded = self.targets.take(generation);
+        // The save can block the main thread, and the event tap with it. A failed check avoids it.
+        check(recorded)?;
         let saved = save(&pasteboard);
-        check(self.targets.take(generation))?;
-        let written = pasteboard.clearContents();
+        // The target can change while the save waits for another application.
+        check(recorded)?;
+        // macOS does not send this content to the other devices of the user.
+        let written = pasteboard
+            .prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
         let provider = TextProvider::new(self.mtm, generation, text, saved, written);
         let item = NSPasteboardItem::new();
         let marked = item.setDataProvider_forTypes(

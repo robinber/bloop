@@ -80,7 +80,8 @@ The workspace manifests are the source of truth. When they change, update this s
     on its `NSNotificationCenter`, and `NSRunningApplication`.
   - Core Animation layers and animations.
   - Core Graphics event taps and posted events: `CGEventTapCreate`, `CGEventTapEnable`, `CGEventPost`,
-    `CGEventSourceCounterForEventType`, and the run loop source of the tap in `kCFRunLoopCommonModes`.
+    `CGEventSourceCounterForEventType`, `CGEventSourceKeyState`, and the run loop source of the tap
+    in `kCFRunLoopCommonModes`.
   - `IsSecureEventInputEnabled`, Accessibility and Input Monitoring permission checks, Keychain access,
     and the main dispatch queue.
   - The AVFoundation microphone authorization status and request.
@@ -122,7 +123,7 @@ Documentation-only changes do not require new tests.
 | Provider logging and text-bearing `Debug` implementations | Sentinel values must not appear in logs or debug output |
 | `crates/bloop-macos/src/paste.rs` and `crates/bloop-macos/src/paste/clipboard.rs` | Transaction tests and manual checks: target checks, one paste per generation, delayed restore, cancellation, and changed ownership |
 | Application shutdown: `main.rs`, `events.rs`, `app.rs`, and menu quit | Cleanup after the run loop, disabled late callbacks, and manual quit during a pending clipboard transaction |
-| `crates/bloop-macos/src/keys.rs` | Manual checks: hold threshold, combinations, and Escape blocking |
+| `crates/bloop-macos/src/keys.rs` | Manual checks: hold threshold, combinations, Escape blocking, and a missed release |
 | `crates/bloop-macos/src/menu.rs` | Action/tag tests and manual checks: refresh, checkmarks, submenus, ⌘Q, and file links |
 
 ### Documentation
