@@ -23,6 +23,7 @@ Supporting files:
 | --- | --- |
 | `prompts/*.md` | The built-in prompts, included in the binary with `include_str!` |
 | `bundle/Info.plist` | The bundle identity, `LSUIElement`, and the microphone usage text |
+| `bundle/Bloop.entitlements` | The only exception to the hardened runtime: `com.apple.security.device.audio-input`, for the microphone |
 | `bundle/Bloop.icns` | The application icon, made by `scripts/icon.sh` |
 | `assets/branding/` | The SVG sources: the logo, the README wordmarks, the application icon, and the menu bar icon |
 | `scripts/bundle.sh` | Release build, application bundle, and code signature |
@@ -45,6 +46,7 @@ open target/release/Bloop.app
 ```
 
 The script runs `cargo build --release --locked` for the `bloop-app` binary, copies `bundle/Info.plist` and `bundle/Bloop.icns` into `target/release/Bloop.app`, sets `CFBundleShortVersionString` from the package version, and signs the bundle with the identity `Bloop Dev`, or with `BLOOP_SIGN_IDENTITY` when it is set.
+The signature enables the hardened runtime with the entitlements of `bundle/Bloop.entitlements`. Without the hardened runtime, another process of the user can load its code into Bloop and use the microphone, the keyboard events, and the API key.
 The bundle matters: `Info.plist` makes Bloop an accessory application without a Dock icon and declares the microphone usage, and the stable signature keeps the macOS permissions across builds.
 The [README](README.md#installation) describes the signing identity, the API key, and the permissions.
 
@@ -96,6 +98,7 @@ No test covers the real permissions, microphone, network, or AppKit behavior. Af
 | `bloop-audio` | Microphone permission and device selection, silence, a long capture, and consecutive dictations. |
 | `bloop-macos/src/paste.rs` and `paste/clipboard.rs` | Paste in a native application, a browser, and a terminal; a changed target; secure input; an unread clipboard item; text and image restoration; a clipboard above `MAX_SAVED_ITEMS`, such as 65 files copied in Finder, where the text stays as a normal item that a clipboard manager records after the target reads it; consecutive pastes; cancellation; and quit during a pending transaction. |
 | `bloop-macos/src/menu.rs` and `bloop-app/src/menu.rs` | Refresh at open, checkmarks, submenus, ⌘Q, and the file and permission links. In **Prompt**, the checkmark on the submenu of the default prompt and on its **Default prompt**, a click on an application, and **Add application** with the open applications change `config.toml`. |
+| Signature: `scripts/bundle.sh` and `bundle/` | `codesign -dv --entitlements - target/release/Bloop.app` shows `flags=0x10000(runtime)` and only `com.apple.security.device.audio-input`. Then dictate one time from this bundle: the bars follow the voice, and Bloop pastes the text. Without the entitlement, macOS gives no audio. |
 | Microphone permission: `bloop-app/src/menu.rs` | Run `tccutil reset Microphone io.github.robinber.bloop`, open Bloop, and refuse the request of macOS. The menu shows **Allow Microphone access…**. |
 | Process lock: `bloop-app/src/main.rs` | With Bloop open, `target/release/Bloop.app/Contents/MacOS/Bloop` in a terminal writes an error and exits. The first process still dictates. |
 | **Choose…**: `bloop-macos/src/workspace.rs` | The panel comes to the front on `/Applications`. Choose Codex (`ChatGPT.app`) and check that `config.toml` gets `com.openai.codex`. A cancelled panel, and a chosen file that is not an application, change nothing. After the panel, the application that was in front before has the focus again. **Quit Bloop** while the panel is open closes the panel only. The open applications leave out Bloop and the applications without a regular policy. |
