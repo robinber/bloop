@@ -19,6 +19,8 @@ use super::fakes::{
 use super::{Limits, NoCorrection, Speech, Task};
 use crate::prompts::NATURAL_LIGHT;
 
+mod options;
+
 const CAPACITY: usize = 16_000;
 
 struct Run {

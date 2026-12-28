@@ -735,6 +735,19 @@ fn the_settings_select_lexis_without_a_key_a_prompt_or_a_chat_model() {
 }
 
 #[test]
+fn a_change_to_lexis_while_bloop_runs_turns_the_cloud_correction_off() {
+    let dir = folder("hub-lexis-refresh", ON);
+    let hub = start(&dir);
+    assert!(hub.correction_on());
+
+    fs::write(dir.join("config.toml"), LEXIS).unwrap();
+
+    assert_eq!(no_correction(&current(&hub)), Some(NoCorrection::Off));
+    assert!(!hub.correction_on());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_provider_change_in_the_menu_applies_to_the_next_snapshot_only_and_keeps_the_other_settings() {
     let text = "schema = 1\n\n[transcriber]\nprovider = \"mistral\"\nmodel = \"voxtral-x\"\n\n[lexis]\nenabled = false  # menu\nproofread = true\n\n[refine]\nenabled = true\n";
     let dir = folder("hub-lexis-switch", text);

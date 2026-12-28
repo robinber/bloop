@@ -101,11 +101,19 @@ impl EventSink for Recorder<Event> {
     }
 }
 
+/// The language and the vocabulary of one session start. `Fake::rates` has its sample rate.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Hints {
+    pub(crate) language: String,
+    pub(crate) vocabulary: Vec<String>,
+}
+
 /// What the fake providers and the event sink of a spawner receive.
 #[derive(Default)]
 pub(crate) struct Fake {
     pub(crate) log: Arc<Recorder<Call>>,
     pub(crate) rates: Arc<Recorder<NonZeroU32>>,
+    pub(crate) hints: Arc<Recorder<Hints>>,
     pub(crate) events: Arc<Recorder<Event>>,
     pub(crate) chat: Arc<FakeChat>,
 }
@@ -133,6 +141,7 @@ impl Fake {
                 script,
                 log: Arc::clone(&self.log),
                 rates: Arc::clone(&self.rates),
+                hints: Arc::clone(&self.hints),
             }),
             correction: Err(NoCorrection::Off),
             language: "fr".to_owned(),
@@ -240,6 +249,7 @@ struct FakeTranscriber {
     script: Script,
     log: Arc<Recorder<Call>>,
     rates: Arc<Recorder<NonZeroU32>>,
+    hints: Arc<Recorder<Hints>>,
 }
 
 impl Transcriber for FakeTranscriber {
@@ -248,6 +258,10 @@ impl Transcriber for FakeTranscriber {
         options: TranscriptionOptions<'a>,
     ) -> BoxFuture<'a, Result<Box<dyn TranscriptionSession>, ProviderError>> {
         self.rates.push(options.sample_rate);
+        self.hints.push(Hints {
+            language: options.language.to_owned(),
+            vocabulary: options.vocabulary.to_vec(),
+        });
         let script = self
             .first
             .lock()

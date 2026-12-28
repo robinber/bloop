@@ -19,6 +19,8 @@ use crate::worker::fakes::{
     settle,
 };
 
+mod end_mark;
+
 const HOLD: Duration = Duration::from_millis(220);
 
 #[derive(Default)]
@@ -94,6 +96,8 @@ struct FakeInput {
     sink: Option<Box<dyn AudioSink>>,
     start_error: Option<AppError>,
     stop_error: Option<AppError>,
+    /// Runs inside `stop`, after the sink is gone.
+    after_stop: Option<Box<dyn Fn()>>,
 }
 
 impl AudioInput for FakeInput {
@@ -113,6 +117,9 @@ impl AudioInput for FakeInput {
     fn stop(&mut self, generation: Generation) -> Result<CaptureSummary, AppError> {
         self.calls.push(InputCall::Stop(generation));
         self.sink = None;
+        if let Some(run) = &self.after_stop {
+            run();
+        }
         let summary = CaptureSummary {
             duration: Duration::ZERO,
             peak: 0.0,

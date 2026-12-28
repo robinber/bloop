@@ -2,6 +2,8 @@ use super::{Command, Core, Event, FallbackReason, InsertOutcome, OrbView};
 use crate::domain::{FinalText, Generation};
 use crate::error::{AppError, ProviderError};
 
+mod late_events;
+
 fn text(value: &str) -> FinalText {
     FinalText::new(value.to_owned())
 }
