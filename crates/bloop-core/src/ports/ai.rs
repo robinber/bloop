@@ -5,6 +5,7 @@ use std::future::Future;
 use std::num::NonZeroU32;
 use std::pin::Pin;
 
+use crate::dictionary::Replacement;
 use crate::domain::{AudioChunk, Transcript};
 use crate::error::{ProviderError, StepError};
 
@@ -13,13 +14,16 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The settings that a transcription session applies before the first audio chunk.
 ///
-/// `Debug` shows the vocabulary count, never the dictionary terms.
+/// `Debug` shows the vocabulary and replacement counts, never the dictionary terms.
 #[derive(Clone, Copy)]
 pub struct TranscriptionOptions<'a> {
     /// The language of the speech, for example `fr`.
     pub language: &'a str,
     /// Words that the provider recognizes in preference to similar words.
     pub vocabulary: &'a [String],
+    /// Heard forms that the provider replaces with their written forms, when it supports replacements.
+    /// A provider without that support ignores them.
+    pub replacements: &'a [Replacement],
     /// The sample rate of the audio chunks, in Hz.
     pub sample_rate: NonZeroU32,
 }
@@ -29,6 +33,7 @@ impl fmt::Debug for TranscriptionOptions<'_> {
         f.debug_struct("TranscriptionOptions")
             .field("language", &self.language)
             .field("vocabulary_entries", &self.vocabulary.len())
+            .field("replacement_entries", &self.replacements.len())
             .field("sample_rate", &self.sample_rate)
             .finish()
     }
@@ -140,14 +145,19 @@ pub trait TextStep: Send + Sync {
 mod tests {
     use std::num::NonZeroU32;
 
-    use super::{ChatReply, ChatRequest, Finish, TranscriptionOptions};
+    use super::{ChatReply, ChatRequest, Finish, Replacement, TranscriptionOptions};
 
     #[test]
     fn transcription_options_debug_hides_the_dictionary_terms() {
         let vocabulary = vec!["private name".to_owned(), "private term".to_owned()];
+        let replacements = vec![Replacement {
+            heard: "private heard".to_owned(),
+            written: "private name".to_owned(),
+        }];
         let options = TranscriptionOptions {
             language: "fr",
             vocabulary: &vocabulary,
+            replacements: &replacements,
             sample_rate: NonZeroU32::new(16_000).unwrap(),
         };
 
@@ -155,7 +165,7 @@ mod tests {
 
         assert_eq!(
             debug,
-            "TranscriptionOptions { language: \"fr\", vocabulary_entries: 2, sample_rate: 16000 }"
+            "TranscriptionOptions { language: \"fr\", vocabulary_entries: 2, replacement_entries: 1, sample_rate: 16000 }"
         );
         assert!(!debug.contains("private"));
     }

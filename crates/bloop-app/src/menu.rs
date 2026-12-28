@@ -250,16 +250,17 @@ impl MenuSource for AppMenu {
 pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, Vec<Action>) {
     let mut menu = Builder::default();
     status(&mut menu, facts, view);
-    if view.core {
-        menu.status(if view.proofreading {
-            "Core · French · Proofreading"
-        } else {
-            "Core · French · No chat"
+    if let Some(core) = view.core {
+        menu.status(match (core.proofreading, core.replacements) {
+            (true, true) => "Core · French · Proofreading · Replacements",
+            (true, false) => "Core · French · Proofreading",
+            (false, true) => "Core · French · No chat · Replacements",
+            (false, false) => "Core · French · No chat",
         });
     }
     menu.items.push(MenuItem::Separator);
     if let Ok(summary) = &view.settings {
-        if !view.core {
+        if view.core.is_none() {
             menu.toggle("Correct text", Action::ToggleCorrection, summary.correction);
             prompt_menu(&mut menu, view, &summary.prompt, apps);
             menu.choice(
@@ -430,9 +431,10 @@ fn config_title(error: settings::Invalid) -> String {
 fn dictionary_title(error: dictionary::Invalid) -> String {
     use dictionary::Invalid;
     match error {
-        Invalid::Parse { line } | Invalid::EmptyWritten { line } => {
+        Invalid::Parse { line } | Invalid::EmptyWritten { line } | Invalid::EmptyHeard { line } => {
             with_line("dictionary.toml: invalid entry", line)
         }
+        Invalid::RepeatedHeard { line } => with_line("dictionary.toml: repeated heard form", line),
         Invalid::TooLarge => "dictionary.toml: file too large".to_owned(),
         Invalid::Unreadable(_) => "dictionary.toml: file not readable".to_owned(),
     }

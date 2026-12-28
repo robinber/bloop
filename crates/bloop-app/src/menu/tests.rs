@@ -5,7 +5,7 @@ use bloop_core::ports::platform::{ActionId, MenuItem, MenuModel};
 
 use super::{Action, AppNames, Facts, build};
 use crate::dictionary;
-use crate::hub::{Summary, View};
+use crate::hub::{CoreOptions, Summary, View};
 use crate::prompts::{AppLists, PromptError};
 use crate::settings::{self, AppId, HoldMs, PromptName};
 
@@ -41,8 +41,7 @@ fn summary(correction: bool) -> Summary {
 
 fn view() -> View {
     View {
-        core: false,
-        proofreading: false,
+        core: None,
         settings: Ok(summary(false)),
         prompt: None,
         routed: Vec::new(),
@@ -855,8 +854,10 @@ fn the_config_error_comes_before_the_dictionary_error() {
 #[test]
 fn core_proofreading_has_its_own_status_and_no_cloud_options() {
     let (model, _) = model(&View {
-        core: true,
-        proofreading: true,
+        core: Some(CoreOptions {
+            proofreading: true,
+            replacements: false,
+        }),
         ..view()
     });
     let items = titles(&model.items);
@@ -865,9 +866,26 @@ fn core_proofreading_has_its_own_status_and_no_cloud_options() {
 }
 
 #[test]
+fn core_replacements_show_in_the_status() {
+    for (proofreading, status) in [
+        (true, "Core · French · Proofreading · Replacements"),
+        (false, "Core · French · No chat · Replacements"),
+    ] {
+        let (model, _) = model(&View {
+            core: Some(CoreOptions {
+                proofreading,
+                replacements: true,
+            }),
+            ..view()
+        });
+        assert!(titles(&model.items).contains(&status), "{status}");
+    }
+}
+
+#[test]
 fn core_mode_identifies_the_provider_and_hides_cloud_options() {
     let (model, _) = model(&View {
-        core: true,
+        core: Some(CoreOptions::default()),
         ..view()
     });
     let items = titles(&model.items);

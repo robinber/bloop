@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bloop_core::dictionary::Replacement;
 use bloop_core::error::{AppError, ProviderError, SecretError};
 use bloop_core::ports::ai::ChatModel;
 use bloop_core::ports::platform::SecretStore;
@@ -45,10 +46,8 @@ pub(crate) struct Snapshot {
 
 /// The state of the settings files for the status menu. It contains no file content.
 pub(crate) struct View {
-    /// This process uses the local Core connection and no chat provider.
-    pub(crate) core: bool,
-    /// Proofreading happens inside the Core request, independent of cloud settings.
-    pub(crate) proofreading: bool,
+    /// The options of the local Core connection, when this process uses it. It then has no chat provider.
+    pub(crate) core: Option<CoreOptions>,
     /// The values of valid settings, or why `config.toml` is invalid.
     pub(crate) settings: Result<Summary, settings::Invalid>,
     /// The selected prompt and why it is not available. It is `None` when the prompt is valid or the correction is off.
@@ -109,8 +108,8 @@ struct Inner {
 struct State {
     /// The settings of `config`. The hub parses them again only when `config` changes.
     settings: Result<Settings, settings::Invalid>,
-    /// The written forms of `dictionary`. The hub parses them again only when `dictionary` changes.
-    vocabulary: Result<Vec<String>, dictionary::Invalid>,
+    /// The terms of `dictionary`. The hub parses them again only when `dictionary` changes.
+    terms: Result<Terms, dictionary::Invalid>,
     /// The prompt of the last refresh: its name, and the prompt or why it is not available.
     /// It is `None` when the settings are invalid or the correction is off: then the hub reads no prompt.
     prompt: Option<NamedPrompt>,
@@ -155,10 +154,10 @@ impl Hub {
     }
 
     /// The Core override has no key store and no chat model.
-    pub(crate) fn start_core(paths: Paths, port: NonZeroU16, proofreading: bool) -> Self {
+    pub(crate) fn start_core(paths: Paths, port: NonZeroU16, options: CoreOptions) -> Self {
         Self::initialize(paths, Duration::ZERO, AppLists::new(), |_| Backend::Core {
             port,
-            proofreading,
+            options,
         })
     }
 
@@ -181,7 +180,7 @@ impl Hub {
             prompt: read_prompt(&settings, &paths.prompts, &defaults, None)
                 .map(|(_, prompt)| prompt),
             settings,
-            vocabulary: parse_dictionary(&dictionary),
+            terms: parse_dictionary(&dictionary),
         };
         let mut chat = None;
         let snapshot = Rc::new(build(&state, &mut chat, &backend, limit));
@@ -249,14 +248,10 @@ impl Hub {
             Err(_) => AppLists::new(),
         };
         Some(View {
-            core: matches!(self.backend, Backend::Core { .. }),
-            proofreading: matches!(
-                self.backend,
-                Backend::Core {
-                    proofreading: true,
-                    ..
-                }
-            ),
+            core: match self.backend {
+                Backend::Core { options, .. } => Some(options),
+                Backend::Configured(_) => None,
+            },
             settings: match &state.settings {
                 Ok(settings) => Ok(Summary {
                     correction: settings.refine.enabled,
@@ -269,7 +264,7 @@ impl Hub {
             },
             prompt,
             routed,
-            dictionary: state.vocabulary.as_ref().err().copied(),
+            dictionary: state.terms.as_ref().err().copied(),
             key_refused: self.key_refused.get(),
             prompts,
             lists,
@@ -351,7 +346,7 @@ impl Inner {
             self.config = config;
         }
         if dictionary_changed {
-            self.state.vocabulary = parse_dictionary(&dictionary);
+            self.state.terms = parse_dictionary(&dictionary);
             self.dictionary = dictionary;
         }
         let (route, prompt) =
@@ -379,8 +374,25 @@ enum Backend {
     Configured(Keys),
     Core {
         port: NonZeroU16,
-        proofreading: bool,
+        options: CoreOptions,
     },
+}
+
+/// What a Core session asks of its server, chosen at start for the whole process.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CoreOptions {
+    /// Proofreading happens inside the Core request, independent of cloud settings.
+    pub(crate) proofreading: bool,
+    /// The request carries the replacements of the dictionary. The server must accept them.
+    pub(crate) replacements: bool,
+}
+
+/// What a provider session takes from the dictionary.
+struct Terms {
+    /// The written forms.
+    vocabulary: Vec<String>,
+    /// One pair for each heard form.
+    replacements: Vec<Replacement>,
 }
 
 impl Backend {
@@ -440,22 +452,28 @@ fn parse_settings(text: &Result<Option<String>, FileError>) -> Result<Settings, 
     settings
 }
 
-/// Parses the text of `dictionary.toml` and returns its written forms. A missing file gives an empty dictionary.
+/// Parses the text of `dictionary.toml` and returns its terms. A missing file gives an empty dictionary.
 /// It logs the number of entries or the error, never the entries.
 fn parse_dictionary(
     text: &Result<Option<String>, FileError>,
-) -> Result<Vec<String>, dictionary::Invalid> {
+) -> Result<Terms, dictionary::Invalid> {
     match text {
         Ok(Some(text)) => match dictionary::parse(text) {
             Ok(dictionary) => {
                 tracing::info!(?dictionary, "the dictionary is ready");
-                Ok(dictionary.written_forms())
+                Ok(Terms {
+                    vocabulary: dictionary.written_forms(),
+                    replacements: dictionary.replacements(),
+                })
             }
             Err(error) => Err(dictionary_error(error)),
         },
         Ok(None) => {
             tracing::info!("the dictionary file does not exist, the dictionary is empty");
-            Ok(Vec::new())
+            Ok(Terms {
+                vocabulary: Vec::new(),
+                replacements: Vec::new(),
+            })
         }
         Err(error) => Err(dictionary_error((*error).into())),
     }
@@ -524,12 +542,12 @@ fn build(
         };
     };
     let keys = match backend {
-        Backend::Core { port, proofreading } => {
-            return core_snapshot(settings, &state.vocabulary, *port, *proofreading);
+        Backend::Core { port, options } => {
+            return core_snapshot(settings, &state.terms, *port, *options);
         }
         Backend::Configured(keys) => keys,
     };
-    let speech = match (&state.vocabulary, keys.get(settings.transcriber.account())) {
+    let speech = match (&state.terms, keys.get(settings.transcriber.account())) {
         (Err(_), _) => Err(AppError::InvalidSettings),
         (Ok(_), Err(error)) => {
             tracing::warn!(
@@ -538,11 +556,12 @@ fn build(
             );
             Err(AppError::Provider(ProviderError::Unauthorized))
         }
-        (Ok(vocabulary), Ok(key)) => Ok(Arc::new(Speech {
+        (Ok(terms), Ok(key)) => Ok(Arc::new(Speech {
             transcriber: build_transcriber(settings.transcriber.clone(), key),
             correction: correction(settings, state.prompt.as_ref(), chat, keys, limit),
             language: settings.dictation.language.as_str().to_owned(),
-            vocabulary: vocabulary.clone(),
+            vocabulary: terms.vocabulary.clone(),
+            replacements: terms.replacements.clone(),
             limits: Limits::default(),
         })),
     };
@@ -569,27 +588,34 @@ fn build(
 
 fn core_snapshot(
     settings: &Settings,
-    vocabulary: &Result<Vec<String>, dictionary::Invalid>,
+    terms: &Result<Terms, dictionary::Invalid>,
     port: NonZeroU16,
-    proofreading: bool,
+    options: CoreOptions,
 ) -> Snapshot {
-    let speech = match vocabulary {
-        Ok(words) if settings.dictation.language.as_str() == "fr" => Ok(Arc::new(Speech {
-            transcriber: if proofreading {
+    let speech = match terms {
+        Ok(terms) if settings.dictation.language.as_str() == "fr" => Ok(Arc::new(Speech {
+            transcriber: if options.proofreading {
                 bloop_providers::build_correcting_core_transcriber(port)
             } else {
                 build_core_transcriber(port)
             },
             correction: Err(NoCorrection::Off),
             language: "fr".to_owned(),
-            vocabulary: words.clone(),
+            vocabulary: terms.vocabulary.clone(),
+            // A server without replacements rejects the request, so the pairs need the opt-in.
+            replacements: if options.replacements {
+                terms.replacements.clone()
+            } else {
+                Vec::new()
+            },
             limits: Limits::default(),
         })),
         _ => Err(AppError::InvalidSettings),
     };
     tracing::info!(
         error = speech.as_ref().err().map(tracing::field::debug),
-        proofreading,
+        proofreading = options.proofreading,
+        replacements = options.replacements,
         "Core uses French dictation without cloud chat"
     );
     Snapshot {

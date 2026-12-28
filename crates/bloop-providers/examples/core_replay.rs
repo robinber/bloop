@@ -49,6 +49,7 @@ async fn replay(port: NonZeroU16, samples: &[f32]) -> Result<(), ProviderError> 
     let options = TranscriptionOptions {
         language: "fr",
         vocabulary: &vocabulary,
+        replacements: &[],
         sample_rate,
     };
     let provider = if std::env::var("BLOOP_CORE_CORRECTION").as_deref() == Ok("1") {

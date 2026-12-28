@@ -19,6 +19,8 @@ BLOOP_CORE_PORT=8765 target/release/Bloop.app/Contents/MacOS/Bloop
 
 Check for **Core · French · No chat** in the status menu before you dictate. To use the Core server's proofreader, start the same bundle with both `BLOOP_CORE_PORT=8765` and `BLOOP_CORE_CORRECTION=1`. The menu then shows **Core · French · Proofreading**. The server must have a correction model loaded. To disable proofreading, omit the correction variable or set it to `0`. Other values or a correction variable without a port stop startup. The menu identifies the mode. It does not check the connection.
 
+To make the server write the dictionary's written forms in place of their heard forms, add `BLOOP_CORE_REPLACEMENTS=1`. The menu then ends with **· Replacements**. The server must accept replacement pairs: an older server rejects each dictation that carries them. Without the variable, or with `0`, Bloop sends no pair. The same rules stop startup for other values or a variable without a port.
+
 - Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The port accepts a number from 1 to 65535. An invalid value stops startup.
 - Use `language = "fr"` or leave the default. Core uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
 - The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
@@ -177,12 +179,18 @@ written = "Tokio"
 [[entry]]
 heard = "obj c 2"
 written = "objc2"
+
+[[entry]]
+heard = ["rust fmt", "rust format"]
+written = "rustfmt"
 ```
 
-Each entry needs a `written` value that is not only whitespace. The optional `heard` field is metadata: it does not affect the transcription or the correction.
+Each entry needs a `written` value that is not only whitespace. The optional `heard` field gives what the speech model writes instead: one form, or a list of forms.
+With a Core server and `BLOOP_CORE_REPLACEMENTS=1`, the server writes the written form wherever it recognizes a heard form as a whole word, ignoring case and spacing. Otherwise the heard forms are notes and change nothing.
+A heard form needs a letter or a digit, and occurs one time in the file, ignoring case and spacing. A heard form that is also an ordinary phrase replaces that phrase too, so keep the forms specific.
 A written form that occurs twice goes to the provider one time. Without the file, the dictionary is empty. A change applies from the next dictation.
 
-An invalid file prevents dictation. The menu shows `dictionary.toml: invalid entry, line N` for a syntax error, a wrong type, a missing `written` key, an unknown key, or an empty written form, and `dictionary.toml: file too large` or `dictionary.toml: file not readable`.
+An invalid file prevents dictation. The menu shows `dictionary.toml: invalid entry, line N` for a syntax error, a wrong type, a missing `written` key, an unknown key, an empty written form, or a heard form without a letter or a digit. It shows `dictionary.toml: repeated heard form, line N` for a heard form that occurs before, and `dictionary.toml: file too large` or `dictionary.toml: file not readable`.
 Select the line to open the file.
 
 ## API key

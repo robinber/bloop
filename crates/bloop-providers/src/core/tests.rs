@@ -1,6 +1,7 @@
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use bloop_core::dictionary::Replacement;
 use bloop_core::domain::AudioChunk;
 use bloop_core::error::ProviderError;
 use bloop_core::ports::ai::{Transcriber, TranscriptionOptions};
@@ -26,6 +27,7 @@ fn options(vocabulary: &[String]) -> TranscriptionOptions<'_> {
     TranscriptionOptions {
         language: "fr",
         vocabulary,
+        replacements: &[],
         sample_rate: RATE,
     }
 }
@@ -246,4 +248,60 @@ fn rejects_stale_review_and_error_events_without_logging_provider_text() {
         ));
     }
     assert!(!log.text().contains(PRIVATE));
+}
+
+#[tokio::test]
+async fn replacements_reach_core_and_their_count_must_come_back() {
+    install_fallback();
+    let pairs = [Replacement {
+        heard: PRIVATE.to_owned(),
+        written: "Tokio".to_owned(),
+    }];
+    for (count, accepted) in [(json!(1), true), (json!(0), false), (Value::Null, false)] {
+        let (transcriber, listener) = listen().await;
+        let server = async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut peer = accept_async(tcp).await.unwrap();
+            let request = message(&mut peer).await;
+            assert_eq!(
+                request["replacements"],
+                json!([{"heard": PRIVATE, "written": "Tokio"}])
+            );
+            let mut opened = json!({
+                "kind":"opened","mode":"clean","correction":false,"dictionary_size":0
+            });
+            if !count.is_null() {
+                opened["replacement_count"] = count.clone();
+            }
+            emit(&mut peer, &request["id"], opened).await;
+            peer
+        };
+        let client = async {
+            let options = TranscriptionOptions {
+                replacements: &pairs,
+                ..options(&[])
+            };
+            transcriber.start(options).await.map(|_| ())
+        };
+        let (result, _peer) = timeout(LIMIT, async { tokio::join!(client, server) })
+            .await
+            .unwrap();
+        if accepted {
+            assert_eq!(result, Ok(()), "{count}");
+        } else {
+            assert_eq!(result, Err(ProviderError::InvalidResponse), "{count}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_session_without_replacements_sends_no_replacement_field() {
+    install_fallback();
+    let (transcriber, listener) = listen().await;
+    let client = async { transcriber.start(options(&[])).await.map(|_| ()) };
+    // `open` compares the whole request, which has no `replacements` key.
+    let (result, _peer) = timeout(LIMIT, async { tokio::join!(client, open(listener, &[])) })
+        .await
+        .unwrap();
+    assert_eq!(result, Ok(()));
 }

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bloop_core::dictionary::Replacement;
 use bloop_core::domain::Generation;
 use bloop_core::error::{AppError, ProviderError, SecretError};
 use bloop_core::ports::ai::ChatModel;
@@ -12,7 +13,7 @@ use bloop_core::ports::platform::SecretStore;
 use bloop_core::session::{Command, Core, Event};
 use secrecy::SecretString;
 
-use super::{Hub, HubSnapshots, Snapshot, View, refuses_key};
+use super::{CoreOptions, Hub, HubSnapshots, Snapshot, View, refuses_key};
 use crate::driver::Snapshots;
 use crate::files::tests::scratch_dir;
 use crate::prompts::AppLists;
@@ -666,15 +667,22 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
         "hub-core",
         "[refine]\nenabled = true\nprompt = \"absent\"\n",
     );
-    let hub = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap(), false);
+    let hub = Hub::start_core(
+        Paths::new(&dir),
+        8765_u16.try_into().unwrap(),
+        CoreOptions::default(),
+    );
     let first = current(&hub);
     assert_eq!(hub.key_error(), None);
     assert_eq!(no_correction(&first), Some(NoCorrection::Off));
     assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
-    assert!(view(&hub).core);
-    assert!(!view(&hub).proofreading);
-    let corrected = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap(), true);
-    assert!(view(&corrected).proofreading);
+    assert_eq!(view(&hub).core, Some(CoreOptions::default()));
+    let proofreading = CoreOptions {
+        proofreading: true,
+        replacements: false,
+    };
+    let corrected = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap(), proofreading);
+    assert_eq!(view(&corrected).core, Some(proofreading));
     assert!(corrected.inner.borrow().chat.is_none());
     assert_eq!(no_correction(&current(&corrected)), Some(NoCorrection::Off));
     assert!(view(&hub).prompt.is_none());
@@ -697,5 +705,46 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
     fs::write(dir.join("config.toml"), ON).unwrap();
     fs::write(dir.join("dictionary.toml"), "[[entry]]").unwrap();
     assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn core_sends_the_replacements_of_the_dictionary_only_with_the_opt_in() {
+    let dir = folder("hub-core-replacements", "");
+    fs::write(
+        dir.join("dictionary.toml"),
+        "[[entry]]\nheard = [\"toke yo\", \"tokyo\"]\nwritten = \"Tokio\"\n\n[[entry]]\nwritten = \"objc2\"\n",
+    )
+    .unwrap();
+    let port = 8765_u16.try_into().unwrap();
+
+    let off = Hub::start_core(Paths::new(&dir), port, CoreOptions::default());
+    assert_eq!(speech(&current(&off)).vocabulary, ["Tokio", "objc2"]);
+    assert_eq!(speech(&current(&off)).replacements, [] as [Replacement; 0]);
+
+    let options = CoreOptions {
+        proofreading: false,
+        replacements: true,
+    };
+    let on = Hub::start_core(Paths::new(&dir), port, options);
+    assert_eq!(view(&on).core, Some(options));
+    let snapshot = current(&on);
+    let pairs: Vec<(&str, &str)> = speech(&snapshot)
+        .replacements
+        .iter()
+        .map(|pair| (pair.heard.as_str(), pair.written.as_str()))
+        .collect();
+    assert_eq!(pairs, [("toke yo", "Tokio"), ("tokyo", "Tokio")]);
+
+    fs::write(
+        dir.join("dictionary.toml"),
+        "[[entry]]\nheard = \"tokyo\"\nwritten = \"Tokio\"\n\n[[entry]]\nheard = \"Tokyo\"\nwritten = \"Tokyo\"\n",
+    )
+    .unwrap();
+    assert_eq!(error(&current(&on)), Some(AppError::InvalidSettings));
+    assert_eq!(
+        view(&on).dictionary,
+        Some(dictionary::Invalid::RepeatedHeard { line: Some(6) })
+    );
     fs::remove_dir_all(&dir).unwrap();
 }

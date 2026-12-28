@@ -137,6 +137,7 @@ impl Fake {
             correction: Err(NoCorrection::Off),
             language: "fr".to_owned(),
             vocabulary: Vec::new(),
+            replacements: Vec::new(),
             limits,
         }
     }
