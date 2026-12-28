@@ -15,11 +15,11 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 spark
 
 - The top of the menu shows **Lexis · French · No chat**. With `proofread = true` in `[lexis]`, the server corrects the text and the menu shows **Lexis · French · Proofreading**. The server must have a correction model loaded. These lines identify the mode. They do not check the connection.
 - Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The `port` key changes the port.
-- Use `language = "fr"` or leave the default. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
+- Use `language = "fr"` or leave the default. With another language, each dictation fails and the menu shows `config.toml: Lexis needs language = "fr"`. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
 - The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
 - Bloop skips Mistral completely: no transcription, no correction, and no built-in or user prompt, even when `[refine] enabled` is true. The menu hides **Correct text**, **Prompt**, and **Model**. Your settings stay in the file and apply again with Mistral.
 - When the server does not answer, the dictation fails with red bars and the menu shows **Lexis did not answer the last dictation**. Check the server and the tunnel, or select **Transcription > Mistral**. Bloop never sends the audio to Mistral on its own after a Lexis failure.
-- Red bars without this line can mean that the server is busy, the language is unsupported, or Lexis asked for a review.
+- Red bars without a line in the menu can mean that the server is busy, or that Lexis asked for a review.
 - Bloop reads the Mistral API key at start with both choices, so that a change needs no restart.
 
 ### Launch with Lexis only

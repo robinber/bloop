@@ -124,7 +124,7 @@ Bloop records as long as you hold the key. There is no maximum duration.
 
 Each choice writes its key, or its lists, to `config.toml` and keeps your comments. A choice that keeps the text of the file, such as the current model, writes nothing. A change applies from the next dictation.
 With **Correct text** on, the application in front selects the prompt. By default, a terminal, a code editor, Claude, or Codex uses `code`, a messaging application uses `natural-light`, and another application uses the default prompt. The [configuration guide](docs/SETUP.md#prompt-by-application) lists the applications and how to change them.
-The top of the menu reports what needs your attention: a missing permission, a missing or refused API key, a Lexis server that did not answer, or an invalid file with its line.
+The top of the menu reports what needs your attention: a missing permission, a missing or refused API key, a Lexis server that did not answer, a language that Lexis does not transcribe, or an invalid file with its line.
 
 ### When a paste is not possible
 

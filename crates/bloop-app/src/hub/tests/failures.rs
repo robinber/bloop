@@ -66,3 +66,17 @@ fn a_menu_choice_never_replaces_a_config_that_lost_its_content() {
     assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_view_reports_a_language_that_lexis_refuses_until_it_changes() {
+    let english = format!("[dictation]\nlanguage = \"en\"\n\n{LEXIS}").replace("schema = 1\n", "");
+    let dir = folder("hub-language", &english);
+    let hub = start(&dir);
+
+    assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
+    assert!(view(&hub).language_refused);
+
+    fs::write(dir.join("config.toml"), LEXIS).unwrap();
+    assert!(!view(&hub).language_refused);
+    fs::remove_dir_all(&dir).unwrap();
+}

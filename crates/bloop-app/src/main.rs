@@ -174,6 +174,7 @@ fn main() -> ExitCode {
     }
     let facts = Facts {
         missing,
+        microphone: permissions::microphone_allowed,
         tap: tap.is_some(),
         key: hub.key_error(),
     };
@@ -182,8 +183,7 @@ fn main() -> ExitCode {
         running: workspace::running_apps,
         choose: Box::new(move || workspace::choose_app(mtm)),
     };
-    let menu = AppMenu::new(Rc::clone(&hub), facts, lookups);
-    let _menu = StatusMenu::new(mtm, Box::new(menu));
+    let _menu = StatusMenu::new(mtm, Box::new(AppMenu::new(Rc::clone(&hub), facts, lookups)));
     events::set_handler(mtm, move |event| {
         hub.note(&event);
         driver.handle(event);

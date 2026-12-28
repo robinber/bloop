@@ -59,6 +59,8 @@ pub(crate) struct View {
     pub(crate) routed: Vec<(PromptName, PromptError)>,
     /// Why `dictionary.toml` is invalid. It is `None` when the dictionary is valid.
     pub(crate) dictionary: Option<dictionary::Invalid>,
+    /// `true` when Lexis transcribes, but not the language of the settings: each dictation fails.
+    pub(crate) language_refused: bool,
     /// `true` after the provider refused the API key that `Hub::start` read.
     pub(crate) key_refused: bool,
     /// The built-in prompt names and the prompt file names, sorted and without duplicates.
@@ -291,6 +293,8 @@ impl Hub {
             prompt,
             routed,
             dictionary: state.vocabulary.as_ref().err().copied(),
+            language_refused: self.backend.server(&state.settings).is_some()
+                && matches!(&state.settings, Ok(settings) if !lexis_accepts(settings)),
             key_refused: self.key_refused.get(),
             prompts,
             lists,
@@ -659,6 +663,11 @@ fn build(
     }
 }
 
+/// Lexis transcribes French only.
+fn lexis_accepts(settings: &Settings) -> bool {
+    settings.dictation.language.as_str() == "fr"
+}
+
 fn core_snapshot(
     settings: &Settings,
     vocabulary: &Result<Vec<String>, dictionary::Invalid>,
@@ -666,7 +675,7 @@ fn core_snapshot(
 ) -> Snapshot {
     let Server { port, proofreading } = server;
     let speech = match vocabulary {
-        Ok(words) if settings.dictation.language.as_str() == "fr" => Ok(Arc::new(Speech {
+        Ok(words) if lexis_accepts(settings) => Ok(Arc::new(Speech {
             transcriber: if proofreading {
                 bloop_providers::build_correcting_core_transcriber(port)
             } else {
