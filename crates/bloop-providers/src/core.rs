@@ -12,7 +12,7 @@ use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, transport_error};
+use crate::websocket::{DRAIN_LIMIT, MAX_MESSAGE_SIZE, Socket, receive, transport_error};
 
 /// The default local port of the server, or of the SSH tunnel to it.
 const PORT: NonZeroU16 = match NonZeroU16::new(8765) {
@@ -136,7 +136,7 @@ impl Session {
 
     async fn read(&mut self) -> Result<Event, ProviderError> {
         loop {
-            if let Some(event) = decode(self.ws.next().await, &self.id)? {
+            if let Some(event) = decode(receive(&mut self.ws).await?, &self.id)? {
                 return Ok(event);
             }
         }
