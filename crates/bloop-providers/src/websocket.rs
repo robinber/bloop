@@ -31,7 +31,9 @@ pub(crate) fn transport_error(error: WsError) -> ProviderError {
         | WsError::AlreadyClosed
         | WsError::WriteBufferFull(_)
         | WsError::Url(_)
-        | WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
+        | WsError::Protocol(
+            ProtocolError::HandshakeIncomplete | ProtocolError::ResetWithoutClosingHandshake,
+        ) => {
             tracing::warn!("the provider connection failed");
             ProviderError::Network
         }
