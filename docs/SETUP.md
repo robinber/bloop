@@ -60,7 +60,7 @@ The menu shows the file and, when the parser gives it, the line. The menu and th
 
 ## Settings file
 
-Each key of `config.toml` is optional. A missing key has its default value. Each table rejects an unknown key.
+Each key of `config.toml` is optional, except `provider`: a `[transcriber]` or `[chat]` table needs it. A missing key or table has its default values. Each table rejects an unknown key.
 
 | Key | Default | Values |
 | --- | --- | --- |

@@ -34,7 +34,7 @@ impl BuiltIn {
     }
 }
 
-/// The default prompt: punctuation, capital letters, hesitations, stutters, and spoken corrections.
+/// The default prompt, for everyday text: it rewrites the dictation in clean written French and keeps every idea.
 pub(crate) const NATURAL_LIGHT: BuiltIn = BuiltIn {
     name: "natural-light",
     text: include_str!("../../../prompts/natural-light.md"),
@@ -47,7 +47,8 @@ pub(crate) const NATURAL_LIGHT: BuiltIn = BuiltIn {
     ],
 };
 
-/// The prompt for technical dictation: the corrections of `natural-light`, and the written form of technical terms.
+/// The prompt for technical dictation: the rewrite of `natural-light` with more spoken turns of phrase,
+/// and the written form of technical terms.
 const CODE: BuiltIn = BuiltIn {
     name: "code",
     text: include_str!("../../../prompts/code.md"),

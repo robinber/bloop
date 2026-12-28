@@ -3,7 +3,7 @@
 use bloop_providers::{ChatConfig, LexisConfig, TranscriberConfig};
 
 /// The header, `schema`, and the `[dictation]` table.
-const HEAD: &str = r#"# Bloop settings. Each key is optional: a missing key has the value below.
+const HEAD: &str = r#"# Bloop settings. A missing key has the value below. Only "provider" is required, when its table exists.
 # A choice in the Bloop menu changes its key in this file. Bloop keeps your comments.
 
 schema = 1                    # The version of this file format.

@@ -1,6 +1,7 @@
 //! The settings schema: the tables, their default values, and the validated values.
 //!
-//! Each key is optional, and each table rejects unknown keys. The newtypes check their values at parse time.
+//! Each key is optional, except `provider` when `[transcriber]` or `[chat]` exists. Each table rejects unknown keys.
+//! The newtypes check their values at parse time.
 //! Thus a `Settings` value is always valid.
 
 use std::collections::BTreeMap;

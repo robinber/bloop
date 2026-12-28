@@ -154,7 +154,7 @@ The [configuration guide](docs/SETUP.md) lists every key, its default value, and
 - **Lexis.** The Lexis server receives the audio and the dictionary. If you use an SSH tunnel, that data reaches the remote machine. Bloop skips Mistral transcription and correction, including on a retry and after a failure.
 - **What Bloop stores.** The settings file, the dictionary, your prompt files, and a log. Bloop writes no audio file and no history of your dictations. The audio of a dictation stays in memory until its transcription ends. The last result stays in memory for **Copy last result** until a newer result replaces it or Bloop quits.
 - **The API key.** It lives in macOS Keychain. Bloop never writes it to the settings, the log, an error message, or a command line.
-- **The log.** `~/Library/Logs/Bloop/bloop.log` records events, durations, character counts, nonsecret settings such as the model identifiers, the bundle identifier of the application in front at key press when **Correct text** is on, the name and bundle identifier of the application in front at key release, and error categories. It never contains audio, transcript text, prompt text, dictionary entries, or the key.
+- **The log.** `~/Library/Logs/Bloop/bloop.log` records events, durations, character counts, nonsecret settings such as the model identifiers, the bundle identifier of the application in front at key press when **Correct text** is on, the bundle identifier of an application that you add or remove in the menu, the name and bundle identifier of the application in front at key release, and error categories. It never contains audio, transcript text, prompt text, dictionary entries, or the key.
 
 ## Troubleshooting
 
