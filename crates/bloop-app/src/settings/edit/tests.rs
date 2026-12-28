@@ -53,9 +53,21 @@ fn a_new_file_gets_the_template_with_the_correction_state() {
 
     assert_eq!(
         correction(&text, true),
-        text.replace("enabled = false ", "enabled = true  ")
+        text.replace("[refine]\nenabled = false ", "[refine]\nenabled = true  ")
     );
     assert_eq!(correction(&text, false), text);
+}
+
+#[test]
+fn a_transcription_change_writes_only_the_lexis_key() {
+    let text = "[transcriber]\nprovider = \"mistral\"\nmodel = \"x\"\n";
+    let on = format!("{text}\n[lexis]\nenabled = true\n");
+
+    assert_eq!(changed(text, &Change::Lexis(true)), on);
+    assert_eq!(
+        changed(&on, &Change::Lexis(false)),
+        format!("{text}\n[lexis]\nenabled = false\n")
+    );
 }
 
 #[test]

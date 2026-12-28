@@ -87,6 +87,8 @@ pub(crate) enum Change {
     Model(String),
     /// `[dictation] hold_ms`.
     Hold(HoldMs),
+    /// `[lexis] enabled`: `true` when the Lexis server transcribes.
+    Lexis(bool),
     /// `[refine.apps]`: adds `app` to the list of `prompt`, and removes it from every other list.
     AddApp { prompt: PromptName, app: AppId },
     /// `[refine.apps]`: removes `app` from the list of `prompt`.
@@ -278,7 +280,7 @@ mod tests {
         write(&path, &Change::Correction(true), &AppLists::new()).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            template().replace("enabled = false ", "enabled = true  ")
+            template().replace("[refine]\nenabled = false ", "[refine]\nenabled = true  ")
         );
         assert!(read(&path).unwrap().unwrap().refine.enabled);
 

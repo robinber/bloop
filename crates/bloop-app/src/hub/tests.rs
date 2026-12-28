@@ -12,7 +12,7 @@ use bloop_core::ports::platform::SecretStore;
 use bloop_core::session::{Command, Core, Event};
 use secrecy::SecretString;
 
-use super::{Hub, HubSnapshots, Snapshot, View, refuses_key};
+use super::{Hub, HubSnapshots, LexisView, Snapshot, View, refuses_key};
 use crate::driver::Snapshots;
 use crate::files::tests::scratch_dir;
 use crate::prompts::AppLists;
@@ -671,10 +671,11 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
     assert_eq!(hub.key_error(), None);
     assert_eq!(no_correction(&first), Some(NoCorrection::Off));
     assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
-    assert!(view(&hub).core);
-    assert!(!view(&hub).proofreading);
+    let state = view(&hub).lexis.unwrap();
+    assert!(state.fixed);
+    assert!(!state.proofreading);
     let corrected = Hub::start_core(Paths::new(&dir), 8765_u16.try_into().unwrap(), true);
-    assert!(view(&corrected).proofreading);
+    assert!(view(&corrected).lexis.unwrap().proofreading);
     assert!(corrected.inner.borrow().chat.is_none());
     assert_eq!(no_correction(&current(&corrected)), Some(NoCorrection::Off));
     assert!(view(&hub).prompt.is_none());
@@ -697,5 +698,124 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
     fs::write(dir.join("config.toml"), ON).unwrap();
     fs::write(dir.join("dictionary.toml"), "[[entry]]").unwrap();
     assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+const LEXIS: &str =
+    "schema = 1\n\n[lexis]\nenabled = true\n\n[refine]\nenabled = true\nprompt = \"absent\"\n";
+
+#[test]
+fn the_settings_select_lexis_without_a_key_a_prompt_or_a_chat_model() {
+    let dir = folder("hub-lexis", LEXIS);
+    let hub = Hub::start(
+        Paths::new(&dir),
+        &Secrets::without_keys(),
+        LIMIT,
+        AppLists::new(),
+    );
+
+    let snapshot = current(&hub);
+
+    assert_eq!(no_correction(&snapshot), Some(NoCorrection::Off));
+    assert!(hub.inner.borrow().chat.is_none());
+    let state = view(&hub);
+    assert_eq!(
+        state.lexis,
+        Some(LexisView {
+            proofreading: false,
+            fixed: false,
+            unreachable: false,
+        })
+    );
+    assert_eq!(state.prompt, None);
+    assert!(!hub.correction_on());
+    assert_eq!(fs::read_to_string(dir.join("config.toml")).unwrap(), LEXIS);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_provider_change_in_the_menu_applies_to_the_next_snapshot_only_and_keeps_the_other_settings() {
+    let text = "schema = 1\n\n[transcriber]\nprovider = \"mistral\"\nmodel = \"voxtral-x\"\n\n[lexis]\nenabled = false  # menu\nproofread = true\n\n[refine]\nenabled = true\n";
+    let dir = folder("hub-lexis-switch", text);
+    let hub = start(&dir);
+    let mistral = current(&hub);
+    assert_eq!(no_correction(&mistral), None);
+    assert_eq!(view(&hub).lexis, None);
+
+    hub.set(&Change::Lexis(true));
+
+    let lexis = current(&hub);
+    assert!(!Rc::ptr_eq(&mistral, &lexis));
+    assert_eq!(no_correction(&mistral), None);
+    assert_eq!(no_correction(&lexis), Some(NoCorrection::Off));
+    assert!(view(&hub).lexis.unwrap().proofreading);
+    assert_eq!(
+        fs::read_to_string(dir.join("config.toml")).unwrap(),
+        text.replace("enabled = false  # menu", "enabled = true   # menu")
+    );
+
+    hub.set(&Change::Lexis(false));
+
+    assert_eq!(no_correction(&current(&hub)), None);
+    assert_eq!(view(&hub).lexis, None);
+    assert_eq!(fs::read_to_string(dir.join("config.toml")).unwrap(), text);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lexis_with_another_language_gives_invalid_settings() {
+    let dir = folder(
+        "hub-lexis-language",
+        "[dictation]\nlanguage = \"en\"\n\n[lexis]\nenabled = true\n",
+    );
+
+    let hub = start(&dir);
+
+    assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_lexis_failure_without_an_answer_stays_in_the_view_until_the_next_answer() {
+    let dir = folder("hub-lexis-unreachable", LEXIS);
+    let hub = start(&dir);
+    let unreachable = || view(&hub).lexis.unwrap().unreachable;
+    let failed = |error| Event::CaptureFailed(generation(), AppError::Provider(error));
+
+    for error in [ProviderError::Network, ProviderError::Timeout] {
+        hub.note(&failed(error));
+        assert!(unreachable(), "{error:?}");
+        hub.note(&Event::DictationKeyDown);
+        hub.note(&Event::CaptureFailed(generation(), AppError::Microphone));
+        assert!(unreachable(), "{error:?}");
+
+        hub.note(&Event::NothingHeard(generation()));
+        assert!(!unreachable(), "{error:?}");
+    }
+    hub.note(&failed(ProviderError::Network));
+    hub.note(&failed(ProviderError::InvalidResponse));
+    assert!(!unreachable());
+
+    hub.note(&failed(ProviderError::Network));
+    hub.set(&Change::Lexis(false));
+    hub.set(&Change::Lexis(true));
+    assert!(!unreachable());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_lexis_failure_does_not_refuse_the_api_key_and_a_mistral_failure_does_not_mark_lexis() {
+    let dir = folder("hub-lexis-key", LEXIS);
+    let hub = start(&dir);
+    let failed = |error| Event::CaptureFailed(generation(), AppError::Provider(error));
+
+    hub.note(&failed(ProviderError::Unauthorized));
+    assert!(!view(&hub).key_refused);
+
+    fs::write(dir.join("config.toml"), OFF).unwrap();
+    current(&hub);
+    hub.note(&failed(ProviderError::Network));
+    fs::write(dir.join("config.toml"), LEXIS).unwrap();
+    assert!(!view(&hub).lexis.unwrap().unreachable);
     fs::remove_dir_all(&dir).unwrap();
 }

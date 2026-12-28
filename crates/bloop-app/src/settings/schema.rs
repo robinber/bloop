@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use bloop_providers::{ChatConfig, TranscriberConfig};
+use bloop_providers::{ChatConfig, LexisConfig, TranscriberConfig};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -21,6 +21,7 @@ const SCHEMA: u64 = 1;
 pub(crate) struct Settings {
     pub(crate) dictation: Dictation,
     pub(crate) transcriber: TranscriberConfig,
+    pub(crate) lexis: LexisConfig,
     pub(crate) chat: ChatConfig,
     pub(crate) refine: Refine,
 }
@@ -34,6 +35,8 @@ struct File {
     dictation: Dictation,
     #[serde(default)]
     transcriber: TranscriberConfig,
+    #[serde(default)]
+    lexis: LexisConfig,
     #[serde(default)]
     chat: ChatConfig,
     #[serde(default)]
@@ -238,6 +241,7 @@ pub(crate) fn parse(text: &str) -> Result<Settings, Invalid> {
     Ok(Settings {
         dictation: file.dictation,
         transcriber: file.transcriber,
+        lexis: file.lexis,
         chat: file.chat,
         refine: file.refine,
     })

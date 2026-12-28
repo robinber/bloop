@@ -9,6 +9,7 @@
 //! It builds a new snapshot only after a change, and it builds the chat model again only when `[chat]` changes.
 //! It reads the API keys one time at start, because a Keychain read can wait for a dialog.
 //! It keeps the refused key state until the next start.
+//! When the Lexis server transcribes, the snapshot uses no API key, no prompt, and no chat model.
 //!
 //! The hub runs on the main thread only. A hub borrow contains only file I/O, parsing, object construction,
 //! and `tracing` calls: no `AppKit` call, no `Scheduler::after`, no `MainSink::send`, and nothing that runs the run loop.
@@ -45,10 +46,8 @@ pub(crate) struct Snapshot {
 
 /// The state of the settings files for the status menu. It contains no file content.
 pub(crate) struct View {
-    /// This process uses the local Core connection and no chat provider.
-    pub(crate) core: bool,
-    /// Proofreading happens inside the Core request, independent of cloud settings.
-    pub(crate) proofreading: bool,
+    /// The Lexis transcription, or `None` when the provider of `[transcriber]` transcribes.
+    pub(crate) lexis: Option<LexisView>,
     /// The values of valid settings, or why `config.toml` is invalid.
     pub(crate) settings: Result<Summary, settings::Invalid>,
     /// The selected prompt and why it is not available. It is `None` when the prompt is valid or the correction is off.
@@ -64,6 +63,17 @@ pub(crate) struct View {
     pub(crate) prompts: Vec<PromptName>,
     /// The applications of each prompt. It is empty when the settings are invalid.
     pub(crate) lists: AppLists,
+}
+
+/// The state of the Lexis transcription for the status menu. Lexis uses no chat provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LexisView {
+    /// The server corrects the transcript, inside the transcription request.
+    pub(crate) proofreading: bool,
+    /// `BLOOP_CORE_PORT` selected Lexis for the whole process, so the settings cannot select another provider.
+    pub(crate) fixed: bool,
+    /// The last dictation failed because the server did not answer.
+    pub(crate) unreachable: bool,
 }
 
 /// The values of valid settings that the status menu shows.
@@ -83,7 +93,7 @@ pub(crate) struct Summary {
 /// Owns the settings state on the main thread. All its methods take `&self`, so that the owners share it as `Rc<Hub>`.
 pub(crate) struct Hub {
     paths: Paths,
-    /// The provider choice stays fixed across file edits and retries.
+    /// The API keys and the Lexis server of the start.
     backend: Backend,
     /// The time limit of each correction request.
     limit: Duration,
@@ -91,6 +101,9 @@ pub(crate) struct Hub {
     defaults: AppLists,
     /// `true` after the provider refused the key of the transcription. It stays until the next start.
     key_refused: Cell<bool>,
+    /// `true` after a dictation failed because the Lexis server did not answer.
+    /// The next answer or a provider change in the menu resets it.
+    lexis_unreachable: Cell<bool>,
     inner: RefCell<Inner>,
 }
 
@@ -149,16 +162,18 @@ impl Hub {
         limit: Duration,
         defaults: AppLists,
     ) -> Self {
-        Self::initialize(paths, limit, defaults, |settings| {
-            Backend::Configured(Keys::read(settings, secrets))
+        Self::initialize(paths, limit, defaults, |settings| Backend {
+            forced: None,
+            keys: Keys::read(settings, secrets),
         })
     }
 
-    /// The Core override has no key store and no chat model.
+    /// Uses the Lexis server at `port` for the whole process, whatever the settings select.
+    /// It has no key store and no chat model.
     pub(crate) fn start_core(paths: Paths, port: NonZeroU16, proofreading: bool) -> Self {
-        Self::initialize(paths, Duration::ZERO, AppLists::new(), |_| Backend::Core {
-            port,
-            proofreading,
+        Self::initialize(paths, Duration::ZERO, AppLists::new(), |_| Backend {
+            forced: Some(Server { port, proofreading }),
+            keys: Keys(Vec::new()),
         })
     }
 
@@ -198,6 +213,7 @@ impl Hub {
             limit,
             defaults,
             key_refused: Cell::new(false),
+            lexis_unreachable: Cell::new(false),
             inner: RefCell::new(inner),
         }
     }
@@ -249,14 +265,14 @@ impl Hub {
             Err(_) => AppLists::new(),
         };
         Some(View {
-            core: matches!(self.backend, Backend::Core { .. }),
-            proofreading: matches!(
-                self.backend,
-                Backend::Core {
-                    proofreading: true,
-                    ..
-                }
-            ),
+            lexis: self
+                .backend
+                .server(&state.settings)
+                .map(|server| LexisView {
+                    proofreading: server.proofreading,
+                    fixed: self.backend.forced.is_some(),
+                    unreachable: self.lexis_unreachable.get(),
+                }),
             settings: match &state.settings {
                 Ok(settings) => Ok(Summary {
                     correction: settings.refine.enabled,
@@ -276,14 +292,21 @@ impl Hub {
         })
     }
 
-    /// Marks the API key as refused when `event` reports `Unauthorized` and `start` read the key.
+    /// Keeps what `event` tells about the provider, for the status menu.
+    ///
+    /// With Lexis, it marks the server as unreachable after a failure without an answer, until the next answer.
+    /// Else it marks the API key as refused when `event` reports `Unauthorized` and `start` read the key.
     /// Without a key at start, the status menu shows the missing key instead.
+    /// The provider is the provider of the current settings: an event of a dictation that started before a provider
+    /// change counts for the new provider.
     pub(crate) fn note(&self, event: &Event) {
-        if refuses_key(event)
-            && matches!(self.backend, Backend::Configured(_))
-            && self.key_error().is_none()
-            && !self.key_refused.replace(true)
-        {
+        if self.lexis_on() {
+            if let Some(unreachable) = unreachable(event) {
+                self.lexis_unreachable.set(unreachable);
+            }
+            return;
+        }
+        if refuses_key(event) && self.key_error().is_none() && !self.key_refused.replace(true) {
             tracing::warn!(
                 "the provider refused the API key: add a valid key, then open Bloop again"
             );
@@ -295,6 +318,9 @@ impl Hub {
     pub(crate) fn set(&self, change: &Change) {
         if let Err(error) = settings::write(&self.paths.config, change, &self.defaults) {
             tracing::warn!(?error, "the settings file is not changed");
+        }
+        if matches!(change, Change::Lexis(_)) {
+            self.lexis_unreachable.set(false);
         }
         let Ok(mut inner) = self.inner.try_borrow_mut() else {
             tracing::error!("the settings hub is already in use, the refresh does not occur");
@@ -310,10 +336,16 @@ impl Hub {
 
     /// Returns the error of the transcription API key that `start` read, for the status menu.
     pub(crate) fn key_error(&self) -> Option<SecretError> {
-        match &self.backend {
-            Backend::Configured(keys) => keys.transcriber_error(),
-            Backend::Core { .. } => None,
-        }
+        self.backend.keys.transcriber_error()
+    }
+
+    /// Returns `true` when the Lexis server transcribes.
+    fn lexis_on(&self) -> bool {
+        let Ok(inner) = self.inner.try_borrow() else {
+            tracing::error!("the settings hub is already in use, the provider is unknown");
+            return self.backend.forced.is_some();
+        };
+        self.backend.server(&inner.state.settings).is_some()
     }
 
     /// Returns `true` when the settings are valid and the correction is on, for the status menu.
@@ -374,19 +406,54 @@ fn refuses_key(event: &Event) -> bool {
     )
 }
 
-/// Only the normal startup path can supply credentials to a provider.
-enum Backend {
-    Configured(Keys),
-    Core {
-        port: NonZeroU16,
-        proofreading: bool,
-    },
+/// Returns `Some(true)` when `event` reports that the provider did not answer, and `Some(false)` when it reports an
+/// answer: a transcript, even an empty one, or another provider error. Returns `None` for each other event.
+fn unreachable(event: &Event) -> Option<bool> {
+    match event {
+        Event::CaptureFailed(_, AppError::Provider(error))
+        | Event::WorkFailed(_, AppError::Provider(error)) => Some(matches!(
+            error,
+            ProviderError::Network | ProviderError::Timeout
+        )),
+        Event::TextReady(..) | Event::NothingHeard(_) => Some(false),
+        _ => None,
+    }
+}
+
+/// The Lexis server of a dictation.
+#[derive(Debug, Clone, Copy)]
+struct Server {
+    /// The local port of the server, or of the SSH tunnel to it.
+    port: NonZeroU16,
+    /// The server corrects the transcript.
+    proofreading: bool,
+}
+
+/// What `Hub::start` or `Hub::start_core` selected for the whole process.
+struct Backend {
+    /// The Lexis server that `BLOOP_CORE_PORT` selected. The settings cannot select another provider.
+    forced: Option<Server>,
+    /// The API keys. They are empty with a forced server, which never uses a cloud provider.
+    keys: Keys,
 }
 
 impl Backend {
-    /// Disable cloud prompts in memory without touching the user's settings.
+    /// Returns the Lexis server that transcribes with `settings`, or `None` when the provider of `[transcriber]` does.
+    fn server(&self, settings: &Result<Settings, settings::Invalid>) -> Option<Server> {
+        self.forced.or_else(|| {
+            let lexis = &settings.as_ref().ok()?.lexis;
+            lexis.enabled.then_some(Server {
+                port: lexis.port,
+                proofreading: lexis.proofread,
+            })
+        })
+    }
+
+    /// Turns the cloud correction off in memory when Lexis transcribes. The settings file does not change.
     fn apply(&self, settings: &mut Result<Settings, settings::Invalid>) {
-        if let (Self::Core { .. }, Ok(settings)) = (self, settings) {
+        if self.server(settings).is_some()
+            && let Ok(settings) = settings
+        {
             settings.refine.enabled = false;
         }
     }
@@ -523,12 +590,10 @@ fn build(
             speech: Err(AppError::InvalidSettings),
         };
     };
-    let keys = match backend {
-        Backend::Core { port, proofreading } => {
-            return core_snapshot(settings, &state.vocabulary, *port, *proofreading);
-        }
-        Backend::Configured(keys) => keys,
-    };
+    if let Some(server) = backend.server(&state.settings) {
+        return core_snapshot(settings, &state.vocabulary, server);
+    }
+    let keys = &backend.keys;
     let speech = match (&state.vocabulary, keys.get(settings.transcriber.account())) {
         (Err(_), _) => Err(AppError::InvalidSettings),
         (Ok(_), Err(error)) => {
@@ -570,9 +635,9 @@ fn build(
 fn core_snapshot(
     settings: &Settings,
     vocabulary: &Result<Vec<String>, dictionary::Invalid>,
-    port: NonZeroU16,
-    proofreading: bool,
+    server: Server,
 ) -> Snapshot {
+    let Server { port, proofreading } = server;
     let speech = match vocabulary {
         Ok(words) if settings.dictation.language.as_str() == "fr" => Ok(Arc::new(Speech {
             transcriber: if proofreading {

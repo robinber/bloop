@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use bloop_providers::{ChatConfig, TranscriberConfig};
+use bloop_providers::{ChatConfig, LexisConfig, TranscriberConfig};
 
 use super::{Settings, parse};
 use crate::settings::Invalid;
@@ -90,6 +90,9 @@ fn an_empty_file_gives_the_default_settings() {
     );
     assert_eq!(settings.dictation.language.as_str(), "fr");
     assert_eq!(settings.transcriber, TranscriberConfig::default());
+    assert!(!settings.lexis.enabled);
+    assert_eq!(settings.lexis.port.get(), 8765);
+    assert!(!settings.lexis.proofread);
     assert_eq!(settings.chat, ChatConfig::default());
     assert!(!settings.refine.enabled);
     assert_eq!(settings.refine.prompt.as_str(), "natural-light");
@@ -100,6 +103,7 @@ fn a_present_table_without_keys_gives_the_default_values() {
     let tables = [
         "[dictation]\n",
         "[transcriber]\nprovider = \"mistral\"\n",
+        "[lexis]\n",
         "[chat]\nprovider = \"mistral\"\n",
         "[refine]\n",
     ];
@@ -185,11 +189,39 @@ fn an_unknown_key_in_each_table_is_an_error_with_its_line() {
     let cases = [
         ("schema = 1\nvoice = 1\n", 2),
         ("[dictation]\nhold_ms = 220\nhold = 220\n", 3),
+        ("[lexis]\nenabled = true\nhost = \"x\"\n", 3),
         ("[refine]\nenabled = true\nmodel = \"x\"\n", 3),
         ("[voice]\nenabled = true\n", 1),
     ];
     for (text, line) in cases {
         assert_eq!(error_line(text), Some(line), "{text}");
+    }
+}
+
+#[test]
+fn the_lexis_table_gives_its_values_and_keeps_the_transcriber() {
+    let settings = parse(
+        "[transcriber]\nprovider = \"mistral\"\n\n[lexis]\nenabled = true\nport = 9000\nproofread = true\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        settings.lexis,
+        LexisConfig {
+            enabled: true,
+            port: 9000.try_into().unwrap(),
+            proofread: true,
+        }
+    );
+    assert_eq!(settings.transcriber, TranscriberConfig::default());
+}
+
+#[test]
+fn a_lexis_port_outside_1_to_65535_is_an_error_with_its_line() {
+    for value in ["0", "65536", "-1", "\"8765\""] {
+        let text = format!("[lexis]\nport = {value}\n");
+
+        assert_eq!(error_line(&text), Some(2), "{value}");
     }
 }
 

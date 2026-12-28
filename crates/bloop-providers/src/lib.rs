@@ -2,6 +2,7 @@
 //!
 //! `bloop-app` selects a provider with [`TranscriberConfig`] and [`ChatConfig`],
 //! and builds it with [`build_transcriber`] and [`build_chat_model`].
+//! [`LexisConfig`] selects the local Lexis server, whose adapter is `core`.
 
 #![forbid(unsafe_code)]
 
@@ -20,6 +21,8 @@ use std::time::Duration;
 use bloop_core::error::ProviderError;
 use bloop_core::ports::ai::{ChatModel, Transcriber};
 use secrecy::SecretString;
+
+pub use crate::core::LexisConfig;
 
 /// The transcription provider and its settings.
 ///

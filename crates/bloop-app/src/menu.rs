@@ -47,6 +47,8 @@ pub(crate) enum Action {
     Model(String),
     /// Selects the hold time of the dictation key.
     Hold(HoldMs),
+    /// Selects the transcription: `true` for the Lexis server, `false` for the provider of `[transcriber]`.
+    Lexis(bool),
     /// Adds an application to the list of a prompt, and removes it from the other lists.
     AddApp {
         prompt: PromptName,
@@ -220,6 +222,10 @@ impl MenuSource for AppMenu {
                 tracing::info!(hold_ms = hold.get(), "the menu selected a hold time");
                 self.hub.set(&Change::Hold(hold));
             }
+            Action::Lexis(on) => {
+                tracing::info!(lexis = on, "the menu selected the transcription");
+                self.hub.set(&Change::Lexis(on));
+            }
             Action::AddApp { prompt, app } => {
                 tracing::info!(
                     prompt = prompt.as_str(),
@@ -250,16 +256,16 @@ impl MenuSource for AppMenu {
 pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, Vec<Action>) {
     let mut menu = Builder::default();
     status(&mut menu, facts, view);
-    if view.core {
-        menu.status(if view.proofreading {
-            "Core · French · Proofreading"
+    if let Some(lexis) = &view.lexis {
+        menu.status(if lexis.proofreading {
+            "Lexis · French · Proofreading"
         } else {
-            "Core · French · No chat"
+            "Lexis · French · No chat"
         });
     }
     menu.items.push(MenuItem::Separator);
     if let Ok(summary) = &view.settings {
-        if !view.core {
+        if view.lexis.is_none() {
             menu.toggle("Correct text", Action::ToggleCorrection, summary.correction);
             prompt_menu(&mut menu, view, &summary.prompt, apps);
             menu.choice(
@@ -281,6 +287,15 @@ pub(crate) fn build(facts: &Facts, view: &View, apps: &AppNames) -> (MenuModel, 
             |hold| format!("{} ms", hold.get()),
             Action::Hold,
         );
+        if !view.lexis.is_some_and(|lexis| lexis.fixed) {
+            menu.choice(
+                "Transcription",
+                &[false, true],
+                &view.lexis.is_some(),
+                |lexis| if *lexis { "Lexis" } else { "Mistral" }.to_owned(),
+                Action::Lexis,
+            );
+        }
         menu.items.push(MenuItem::Separator);
     }
     menu.action("Copy last result".to_owned(), Action::CopyLastResult);
@@ -376,16 +391,21 @@ fn status(menu: &mut Builder, facts: &Facts, view: &View) {
             Action::OpenPermission(permission),
         );
     }
-    if let Some(error) = facts.key {
-        menu.status(key_title(error));
-    }
-    if view.key_refused {
-        menu.status("The provider refused the API key");
+    if view.lexis.is_none() {
+        if let Some(error) = facts.key {
+            menu.status(key_title(error));
+        }
+        if view.key_refused {
+            menu.status("The provider refused the API key");
+        }
     }
     if !menu.items.is_empty() {
         menu.status("Then open Bloop again");
     } else if !facts.tap {
         menu.status("Open Bloop again to use the dictation key");
+    }
+    if view.lexis.is_some_and(|lexis| lexis.unreachable) {
+        menu.status("Lexis did not answer the last dictation");
     }
     if let Err(error) = &view.settings {
         menu.action(config_title(*error), Action::OpenConfig);
