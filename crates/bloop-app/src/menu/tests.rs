@@ -784,6 +784,14 @@ fn an_invalid_dictionary_opens_the_file() {
             "dictionary.toml: invalid entry, line 2",
         ),
         (
+            dictionary::Invalid::EmptyHeard { line: Some(2) },
+            "dictionary.toml: invalid entry, line 2",
+        ),
+        (
+            dictionary::Invalid::RepeatedHeard { line: Some(6) },
+            "dictionary.toml: repeated heard form, line 6",
+        ),
+        (
             dictionary::Invalid::Parse { line: None },
             "dictionary.toml: invalid entry",
         ),

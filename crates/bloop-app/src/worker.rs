@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bloop_audio::buffer::{EndMark, Reader, Status};
 use bloop_audio::convert::{self, ConvertError, Converter};
+use bloop_core::dictionary::Terms;
 use bloop_core::domain::{AudioChunk, Generation, Transcript};
 use bloop_core::error::{AppError, AudioQueueError, ProviderError};
 use bloop_core::pipeline::Pipeline;
@@ -31,7 +32,7 @@ pub(crate) struct Speech {
     /// The correction steps, or why they are not available.
     pub(crate) correction: Result<Correction, NoCorrection>,
     pub(crate) language: String,
-    pub(crate) vocabulary: Vec<String>,
+    pub(crate) terms: Terms,
     pub(crate) limits: Limits,
 }
 
@@ -40,7 +41,8 @@ impl Speech {
     fn options(&self) -> TranscriptionOptions<'_> {
         TranscriptionOptions {
             language: &self.language,
-            vocabulary: &self.vocabulary,
+            vocabulary: &self.terms.vocabulary,
+            replacements: &self.terms.replacements,
             sample_rate: convert::RATE,
         }
     }

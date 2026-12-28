@@ -25,6 +25,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bloop_core::dictionary::Terms;
 use bloop_core::error::{AppError, ProviderError, SecretError};
 use bloop_core::ports::ai::ChatModel;
 use bloop_core::ports::platform::SecretStore;
@@ -128,8 +129,8 @@ struct Inner {
 struct State {
     /// The settings of `config`. The hub parses them again only when `config` changes.
     settings: Result<Settings, settings::Invalid>,
-    /// The written forms of `dictionary`. The hub parses them again only when `dictionary` changes.
-    vocabulary: Result<Vec<String>, dictionary::Invalid>,
+    /// The terms of `dictionary`. The hub parses them again only when `dictionary` changes.
+    terms: Result<Terms, dictionary::Invalid>,
     /// The prompt of the last refresh: its name, and the prompt or why it is not available.
     /// It is `None` when the settings are invalid or the correction is off: then the hub reads no prompt.
     prompt: Option<NamedPrompt>,
@@ -202,7 +203,7 @@ impl Hub {
             prompt: read_prompt(&settings, &paths.prompts, &defaults, None)
                 .map(|(_, prompt)| prompt),
             settings,
-            vocabulary: parse_dictionary(&dictionary),
+            terms: parse_dictionary(&dictionary),
         };
         let mut chat = None;
         let snapshot = Rc::new(build(&state, &mut chat, &backend, limit));
@@ -292,7 +293,7 @@ impl Hub {
             },
             prompt,
             routed,
-            dictionary: state.vocabulary.as_ref().err().copied(),
+            dictionary: state.terms.as_ref().err().copied(),
             language_refused: self.backend.server(&state.settings).is_some()
                 && matches!(&state.settings, Ok(settings) if !lexis_accepts(settings)),
             key_refused: self.key_refused.get(),
@@ -407,7 +408,7 @@ impl Inner {
             self.config = config;
         }
         if dictionary_changed {
-            self.state.vocabulary = parse_dictionary(&dictionary);
+            self.state.terms = parse_dictionary(&dictionary);
             self.dictionary = dictionary;
         }
         let (route, prompt) =
@@ -538,22 +539,22 @@ fn parse_settings(text: &Result<Option<String>, FileError>) -> Result<Settings, 
     settings
 }
 
-/// Parses the text of `dictionary.toml` and returns its written forms. A missing file gives an empty dictionary.
+/// Parses the text of `dictionary.toml` and returns its terms. A missing file gives an empty dictionary.
 /// It logs the number of entries or the error, never the entries.
 fn parse_dictionary(
     text: &Result<Option<String>, FileError>,
-) -> Result<Vec<String>, dictionary::Invalid> {
+) -> Result<Terms, dictionary::Invalid> {
     match text {
         Ok(Some(text)) => match dictionary::parse(text) {
             Ok(dictionary) => {
                 tracing::info!(?dictionary, "the dictionary is ready");
-                Ok(dictionary.written_forms())
+                Ok(dictionary.terms())
             }
             Err(error) => Err(dictionary_error(error)),
         },
         Ok(None) => {
             tracing::info!("the dictionary file does not exist, the dictionary is empty");
-            Ok(Vec::new())
+            Ok(Terms::default())
         }
         Err(error) => Err(dictionary_error((*error).into())),
     }
@@ -622,10 +623,10 @@ fn build(
         };
     };
     if let Some(server) = backend.server(&state.settings) {
-        return core_snapshot(settings, &state.vocabulary, server);
+        return core_snapshot(settings, &state.terms, server);
     }
     let keys = &backend.keys;
-    let speech = match (&state.vocabulary, keys.get(settings.transcriber.account())) {
+    let speech = match (&state.terms, keys.get(settings.transcriber.account())) {
         (Err(_), _) => Err(AppError::InvalidSettings),
         (Ok(_), Err(error)) => {
             tracing::warn!(
@@ -634,11 +635,11 @@ fn build(
             );
             Err(AppError::Provider(ProviderError::Unauthorized))
         }
-        (Ok(vocabulary), Ok(key)) => Ok(Arc::new(Speech {
+        (Ok(terms), Ok(key)) => Ok(Arc::new(Speech {
             transcriber: build_transcriber(settings.transcriber.clone(), key),
             correction: correction(settings, state.prompt.as_ref(), chat, keys, limit),
             language: settings.dictation.language.as_str().to_owned(),
-            vocabulary: vocabulary.clone(),
+            terms: terms.clone(),
             limits: Limits::default(),
         })),
     };
@@ -670,12 +671,12 @@ fn lexis_accepts(settings: &Settings) -> bool {
 
 fn core_snapshot(
     settings: &Settings,
-    vocabulary: &Result<Vec<String>, dictionary::Invalid>,
+    terms: &Result<Terms, dictionary::Invalid>,
     server: Server,
 ) -> Snapshot {
     let Server { port, proofreading } = server;
-    let speech = match vocabulary {
-        Ok(words) if lexis_accepts(settings) => Ok(Arc::new(Speech {
+    let speech = match terms {
+        Ok(terms) if lexis_accepts(settings) => Ok(Arc::new(Speech {
             transcriber: if proofreading {
                 bloop_providers::build_correcting_core_transcriber(port)
             } else {
@@ -683,7 +684,7 @@ fn core_snapshot(
             },
             correction: Err(NoCorrection::Off),
             language: "fr".to_owned(),
-            vocabulary: words.clone(),
+            terms: terms.clone(),
             limits: Limits::default(),
         })),
         _ => Err(AppError::InvalidSettings),

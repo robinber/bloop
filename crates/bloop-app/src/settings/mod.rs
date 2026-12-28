@@ -191,7 +191,7 @@ mod tests {
         let text = fs::read_to_string(&paths.dictionary).unwrap();
         assert_eq!(text, dictionary::TEMPLATE);
         assert_eq!(
-            dictionary::parse(&text).unwrap().written_forms(),
+            dictionary::parse(&text).unwrap().terms().vocabulary,
             [] as [String; 0]
         );
         fs::remove_dir_all(&dir).unwrap();

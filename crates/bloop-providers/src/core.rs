@@ -3,6 +3,7 @@
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bloop_core::dictionary::Replacement;
 use bloop_core::domain::{AudioChunk, Transcript};
 use bloop_core::error::ProviderError;
 use bloop_core::ports::ai::{BoxFuture, Transcriber, TranscriptionOptions, TranscriptionSession};
@@ -72,7 +73,13 @@ impl Transcriber for Core {
             if options.language != "fr" || options.sample_rate.get() != 16_000 {
                 return Err(ProviderError::InvalidResponse);
             }
-            let session = Session::open(self.port, options.vocabulary, self.correction).await?;
+            let session = Session::open(
+                self.port,
+                options.vocabulary,
+                options.replacements,
+                self.correction,
+            )
+            .await?;
             Ok(Box::new(session) as Box<dyn TranscriptionSession>)
         })
     }
@@ -90,6 +97,7 @@ impl Session {
     async fn open(
         port: NonZeroU16,
         vocabulary: &[String],
+        replacements: &[Replacement],
         correction: bool,
     ) -> Result<Self, ProviderError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -98,12 +106,19 @@ impl Session {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_SIZE))
             .max_frame_size(Some(MAX_MESSAGE_SIZE));
-        let request = serde_json::json!({
+        let mut request = serde_json::json!({
             "op": "open", "id": id, "mode": "clean", "profile": "codex",
             "correction": correction, "dictionary": vocabulary,
             "first_preview_ms": 240, "preview_ms": 480,
-        })
-        .to_string();
+        });
+        // A server without replacements rejects the field, so it goes only with pairs.
+        if !replacements.is_empty() {
+            request["replacements"] = replacements
+                .iter()
+                .map(|pair| serde_json::json!({"heard": pair.heard, "written": pair.written}))
+                .collect();
+        }
+        let request = request.to_string();
         if request.len() > 65_536 {
             return Err(ProviderError::InvalidResponse);
         }
@@ -124,9 +139,11 @@ impl Session {
                 mode,
                 correction: enabled,
                 dictionary_size,
+                replacement_count,
             } if mode == "clean"
                 && enabled == correction
-                && dictionary_size == vocabulary.len() =>
+                && dictionary_size == vocabulary.len()
+                && replacement_count == replacements.len() =>
             {
                 Ok(session)
             }
@@ -233,6 +250,9 @@ enum Event {
         mode: String,
         correction: bool,
         dictionary_size: usize,
+        /// The server gives the count only when the request carried pairs.
+        #[serde(default)]
+        replacement_count: usize,
     },
     Preview,
     Commit,

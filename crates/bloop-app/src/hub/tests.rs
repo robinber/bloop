@@ -120,7 +120,7 @@ fn an_unchanged_text_builds_no_new_snapshot() {
 
     assert!(Rc::ptr_eq(&first, &current(&hub)));
     assert!(Rc::ptr_eq(&first, &current(&hub)));
-    assert_eq!(speech(&first).vocabulary, ["objc2"]);
+    assert_eq!(speech(&first).terms.vocabulary, ["objc2"]);
     assert_eq!(no_correction(&first), None);
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -151,7 +151,7 @@ fn a_changed_dictionary_builds_a_new_snapshot() {
     let dir = folder("hub-dictionary", OFF);
     let hub = start(&dir);
     let first = current(&hub);
-    assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
+    assert_eq!(speech(&first).terms.vocabulary, [] as [String; 0]);
 
     fs::write(
         dir.join("dictionary.toml"),
@@ -161,7 +161,7 @@ fn a_changed_dictionary_builds_a_new_snapshot() {
     let next = current(&hub);
 
     assert!(!Rc::ptr_eq(&first, &next));
-    assert_eq!(speech(&next).vocabulary, ["objc2"]);
+    assert_eq!(speech(&next).terms.vocabulary, ["objc2"]);
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -671,7 +671,7 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
     let first = current(&hub);
     assert_eq!(hub.key_error(), None);
     assert_eq!(no_correction(&first), Some(NoCorrection::Off));
-    assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
+    assert_eq!(speech(&first).terms.vocabulary, [] as [String; 0]);
     let state = view(&hub).lexis.unwrap();
     assert!(state.fixed);
     assert!(!state.proofreading);
@@ -688,8 +688,8 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
     )
     .unwrap();
     let next = current(&hub);
-    assert_eq!(speech(&first).vocabulary, [] as [String; 0]);
-    assert_eq!(speech(&next).vocabulary, ["Tokio"]);
+    assert_eq!(speech(&first).terms.vocabulary, [] as [String; 0]);
+    assert_eq!(speech(&next).terms.vocabulary, ["Tokio"]);
     assert_eq!(no_correction(&next), Some(NoCorrection::Off));
     assert!(hub.inner.borrow().chat.is_none());
     assert_eq!(fs::read_to_string(dir.join("config.toml")).unwrap(), ON);
@@ -700,6 +700,30 @@ fn core_needs_no_key_or_prompt_and_keeps_each_dictionary_snapshot_isolated() {
     fs::write(dir.join("dictionary.toml"), "[[entry]]").unwrap();
     assert_eq!(error(&current(&hub)), Some(AppError::InvalidSettings));
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn each_provider_receives_the_heard_forms_of_the_dictionary() {
+    for (name, config) in [("hub-heard", OFF), ("hub-lexis-heard", LEXIS)] {
+        let dir = folder(name, config);
+        fs::write(
+            dir.join("dictionary.toml"),
+            "[[entry]]\nheard = [\"toke yo\", \"tokyo\"]\nwritten = \"Tokio\"\n\n[[entry]]\nwritten = \"objc2\"\n",
+        )
+        .unwrap();
+
+        let snapshot = current(&start(&dir));
+
+        let terms = &speech(&snapshot).terms;
+        assert_eq!(terms.vocabulary, ["Tokio", "objc2"], "{name}");
+        let pairs: Vec<(&str, &str)> = terms
+            .replacements
+            .iter()
+            .map(|pair| (pair.heard.as_str(), pair.written.as_str()))
+            .collect();
+        assert_eq!(pairs, [("toke yo", "Tokio"), ("tokyo", "Tokio")], "{name}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 const LEXIS: &str =

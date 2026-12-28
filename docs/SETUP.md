@@ -15,7 +15,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 spark
 
 - The top of the menu shows **Lexis · French · No chat**. With `proofread = true` in `[lexis]`, the server corrects the text and the menu shows **Lexis · French · Proofreading**. The server must have a correction model loaded. These lines identify the mode. They do not check the connection.
 - Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The `port` key changes the port.
-- Use `language = "fr"` or leave the default. With another language, each dictation fails and the menu shows `config.toml: Lexis needs language = "fr"`. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
+- Use `language = "fr"` or leave the default. With another language, each dictation fails and the menu shows `config.toml: Lexis needs language = "fr"`. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms and the heard forms of your dictionary at the start of each session. The server must accept replacement pairs when the dictionary has a heard form: an older server rejects each dictation. The opening message has a 64 KiB limit. A dictionary that exceeds the server's limits can fail the dictation without a line in the menu: 256 bytes for each form, 512 heard forms, or the term and context limits.
 - The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
 - Bloop skips Mistral completely: no transcription, no correction, and no built-in or user prompt, even when `[refine] enabled` is true. The menu hides **Correct text**, **Prompt**, and **Model**. Your settings stay in the file and apply again with Mistral.
 - When the server does not answer, the dictation fails with red bars and the menu shows **Lexis did not answer the last dictation**. Check the server and the tunnel, or select **Transcription > Mistral**. Bloop never sends the audio to Mistral on its own after a Lexis failure.
@@ -193,12 +193,18 @@ written = "Tokio"
 [[entry]]
 heard = "obj c 2"
 written = "objc2"
+
+[[entry]]
+heard = ["rust fmt", "rust format"]
+written = "rustfmt"
 ```
 
-Each entry needs a `written` value that is not only whitespace. The optional `heard` field is metadata: it does not affect the transcription or the correction.
+Each entry needs a `written` value that is not only whitespace. The optional `heard` field gives what the speech model writes instead: one form, or a list of forms.
+Lexis writes the written form wherever it recognizes a heard form as a whole word, ignoring case and spacing, and its correction keeps the written form. Mistral does not use the heard forms.
+A heard form needs a letter or a digit, and occurs one time in the file, ignoring case and spacing. A heard form that is also an ordinary phrase replaces that phrase too, so keep the forms specific.
 A written form that occurs twice goes to the provider one time. Without the file, the dictionary is empty. A change applies from the next dictation.
 
-An invalid file prevents dictation. The menu shows `dictionary.toml: invalid entry, line N` for a syntax error, a wrong type, a missing `written` key, an unknown key, or an empty written form, and `dictionary.toml: file too large` or `dictionary.toml: file not readable`.
+An invalid file prevents dictation. The menu shows `dictionary.toml: invalid entry, line N` for a syntax error, a wrong type, a missing `written` key, an unknown key, an empty written form, or a heard form without a letter or a digit. It shows `dictionary.toml: repeated heard form, line N` for a heard form that occurs before, and `dictionary.toml: file too large` or `dictionary.toml: file not readable`.
 Select the line to open the file.
 
 ## API key

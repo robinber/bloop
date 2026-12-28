@@ -114,7 +114,7 @@ impl Default for ChatConfig {
 
 /// Builds the French Core transcriber for a trusted loopback port.
 ///
-/// Each session uses a fresh WebSocket and the supplied vocabulary. The server
+/// Each session uses a fresh WebSocket and the supplied vocabulary and replacements. The server
 /// must accept 16 kHz PCM and support the clean Codex profile without correction.
 /// Dropping the session closes its connection. No cloud provider is involved.
 #[must_use]

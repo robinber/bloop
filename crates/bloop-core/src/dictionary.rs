@@ -1,14 +1,14 @@
-//! The dictionary of the user: the written forms of names and terms.
+//! The dictionary of the user: the written forms of names and terms, and the forms heard instead.
 
 use std::collections::HashSet;
 use std::fmt;
 
 /// One entry of the dictionary.
 ///
-/// `Debug` shows only whether the entry has a heard form, never its text.
+/// `Debug` shows only the number of heard forms, never a text.
 pub struct DictionaryEntry {
-    /// The form that the speech model writes instead, if the user knows it.
-    pub heard: Option<String>,
+    /// The forms that the speech model writes instead, when the user knows them.
+    pub heard: Vec<String>,
     /// The form that the text must contain.
     pub written: String,
 }
@@ -16,8 +16,45 @@ pub struct DictionaryEntry {
 impl fmt::Debug for DictionaryEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DictionaryEntry")
-            .field("heard", &self.heard.is_some())
+            .field("heard", &self.heard.len())
             .finish_non_exhaustive()
+    }
+}
+
+/// A heard form and the written form that replaces it.
+///
+/// `Debug` shows no text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Replacement {
+    /// The form that the speech model writes.
+    pub heard: String,
+    /// The form that the text must contain in its place.
+    pub written: String,
+}
+
+impl fmt::Debug for Replacement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Replacement").finish_non_exhaustive()
+    }
+}
+
+/// What a transcription session takes from the dictionary.
+///
+/// `Debug` shows only the number of terms, never their text.
+#[derive(Clone, Default)]
+pub struct Terms {
+    /// The written forms, for `TranscriptionOptions::vocabulary`, in entry order and without repeats.
+    pub vocabulary: Vec<String>,
+    /// One pair for each heard form, for `TranscriptionOptions::replacements`, in entry order.
+    pub replacements: Vec<Replacement>,
+}
+
+impl fmt::Debug for Terms {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Terms")
+            .field("vocabulary", &self.vocabulary.len())
+            .field("replacements", &self.replacements.len())
+            .finish()
     }
 }
 
@@ -35,17 +72,29 @@ impl Dictionary {
         Self { entries }
     }
 
-    /// Returns the written forms for `TranscriptionOptions::vocabulary`, in entry order.
-    /// A written form that occurs again is not repeated.
+    /// Returns the terms of a transcription session.
     #[must_use]
-    pub fn written_forms(&self) -> Vec<String> {
+    pub fn terms(&self) -> Terms {
         let mut seen = HashSet::new();
-        self.entries
-            .iter()
-            .map(|entry| entry.written.as_str())
-            .filter(|written| seen.insert(*written))
-            .map(str::to_owned)
-            .collect()
+        Terms {
+            vocabulary: self
+                .entries
+                .iter()
+                .map(|entry| entry.written.as_str())
+                .filter(|written| seen.insert(*written))
+                .map(str::to_owned)
+                .collect(),
+            replacements: self
+                .entries
+                .iter()
+                .flat_map(|entry| {
+                    entry.heard.iter().map(|heard| Replacement {
+                        heard: heard.clone(),
+                        written: entry.written.clone(),
+                    })
+                })
+                .collect(),
+        }
     }
 }
 
@@ -59,11 +108,11 @@ impl fmt::Debug for Dictionary {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dictionary, DictionaryEntry};
+    use super::{Dictionary, DictionaryEntry, Replacement};
 
-    fn entry(heard: Option<&str>, written: &str) -> DictionaryEntry {
+    fn entry(heard: &[&str], written: &str) -> DictionaryEntry {
         DictionaryEntry {
-            heard: heard.map(str::to_owned),
+            heard: heard.iter().map(|form| (*form).to_owned()).collect(),
             written: written.to_owned(),
         }
     }
@@ -71,48 +120,83 @@ mod tests {
     #[test]
     fn written_forms_keep_the_entry_order_without_repeats() {
         let dictionary = Dictionary::new(vec![
-            entry(None, "objc2"),
-            entry(Some("rust fmt"), "rustfmt"),
-            entry(Some("obj c 2"), "objc2"),
-            entry(None, "Voxtral"),
-            entry(Some("rust format"), "rustfmt"),
+            entry(&[], "objc2"),
+            entry(&["rust fmt"], "rustfmt"),
+            entry(&["obj c 2"], "objc2"),
+            entry(&[], "Voxtral"),
+            entry(&["rust format"], "rustfmt"),
         ]);
 
-        assert_eq!(dictionary.written_forms(), ["objc2", "rustfmt", "Voxtral"]);
+        assert_eq!(
+            dictionary.terms().vocabulary,
+            ["objc2", "rustfmt", "Voxtral"]
+        );
     }
 
     #[test]
-    fn an_empty_dictionary_has_no_written_forms() {
+    fn replacements_give_one_pair_for_each_heard_form_in_entry_order() {
+        let dictionary = Dictionary::new(vec![
+            entry(&[], "Voxtral"),
+            entry(&["rust fmt", "rust format"], "rustfmt"),
+            entry(&["obj c 2"], "objc2"),
+        ]);
+
+        let pairs: Vec<(String, String)> = dictionary
+            .terms()
+            .replacements
+            .into_iter()
+            .map(|pair| (pair.heard, pair.written))
+            .collect();
+
         assert_eq!(
-            Dictionary::new(Vec::new()).written_forms(),
-            [] as [String; 0]
+            pairs,
+            [
+                ("rust fmt".to_owned(), "rustfmt".to_owned()),
+                ("rust format".to_owned(), "rustfmt".to_owned()),
+                ("obj c 2".to_owned(), "objc2".to_owned()),
+            ]
         );
+    }
+
+    #[test]
+    fn an_empty_dictionary_has_no_written_forms_and_no_replacements() {
+        let dictionary = Dictionary::new(Vec::new());
+
+        assert_eq!(dictionary.terms().vocabulary, [] as [String; 0]);
+        assert_eq!(dictionary.terms().replacements, [] as [Replacement; 0]);
     }
 
     #[test]
     fn debug_shows_the_number_of_entries_but_not_their_text() {
-        let dictionary = Dictionary::new(vec![
-            entry(None, "objc2"),
-            entry(Some("rust fmt"), "rustfmt"),
-        ]);
+        let dictionary =
+            Dictionary::new(vec![entry(&[], "objc2"), entry(&["rust fmt"], "rustfmt")]);
 
         let debug = format!("{dictionary:?}");
 
         assert_eq!(debug, "Dictionary { entries: 2 }");
+        assert_eq!(
+            format!("{:?}", dictionary.terms()),
+            "Terms { vocabulary: 2, replacements: 1 }"
+        );
     }
 
     #[test]
-    fn the_debug_of_an_entry_shows_no_text() {
-        let with_heard = entry(Some("private heard"), "private written");
-        let without_heard = entry(None, "private written");
+    fn the_debug_of_an_entry_and_of_a_replacement_shows_no_text() {
+        let with_heard = entry(&["private heard"], "private written");
+        let without_heard = entry(&[], "private written");
+        let pair = Replacement {
+            heard: "private heard".to_owned(),
+            written: "private written".to_owned(),
+        };
 
         assert_eq!(
             format!("{with_heard:?}"),
-            "DictionaryEntry { heard: true, .. }"
+            "DictionaryEntry { heard: 1, .. }"
         );
         assert_eq!(
             format!("{without_heard:?}"),
-            "DictionaryEntry { heard: false, .. }"
+            "DictionaryEntry { heard: 0, .. }"
         );
+        assert_eq!(format!("{pair:?}"), "Replacement { .. }");
     }
 }

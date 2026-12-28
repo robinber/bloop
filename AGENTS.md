@@ -103,7 +103,7 @@ The workspace manifests are the source of truth. When they change, update this s
 - The API key of each provider is in Keychain: service `bloop`, account = vendor name.
 - Never put an API key in source, settings, logs, errors, argv, or `Debug` output. Use `secrecy::SecretString`.
 - Types that contain audio, transcripts, prompts, dictionary terms, or request text redact that content in `Debug`.
-  `TranscriptionOptions` shows the vocabulary count, not its entries.
+  `TranscriptionOptions` shows the vocabulary and replacement counts, not their entries.
 - Logs contain operational metadata and controlled error categories. Never log dictated text, audio, credentials, or arbitrary provider fields.
   Use local error categories and HTTP status codes. Do not log error bodies, unknown event types, or raw finish reasons.
 - The application has no `log` bridge. Review dependency logging before adding one; handshake traces can expose credentials.

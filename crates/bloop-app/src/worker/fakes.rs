@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bloop_audio::convert;
+use bloop_core::dictionary::{Replacement, Terms};
 use bloop_core::domain::{AudioChunk, Transcript};
 use bloop_core::error::ProviderError;
 use bloop_core::ports::ai::{
@@ -101,11 +102,12 @@ impl EventSink for Recorder<Event> {
     }
 }
 
-/// The language and the vocabulary of one session start. `Fake::rates` has its sample rate.
+/// The language and the dictionary terms of one session start. `Fake::rates` has its sample rate.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Hints {
     pub(crate) language: String,
     pub(crate) vocabulary: Vec<String>,
+    pub(crate) replacements: Vec<Replacement>,
 }
 
 /// What the fake providers and the event sink of a spawner receive.
@@ -145,7 +147,7 @@ impl Fake {
             }),
             correction: Err(NoCorrection::Off),
             language: "fr".to_owned(),
-            vocabulary: Vec::new(),
+            terms: Terms::default(),
             limits,
         }
     }
@@ -261,6 +263,7 @@ impl Transcriber for FakeTranscriber {
         self.hints.push(Hints {
             language: options.language.to_owned(),
             vocabulary: options.vocabulary.to_vec(),
+            replacements: options.replacements.to_vec(),
         });
         let script = self
             .first

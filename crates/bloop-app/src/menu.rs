@@ -459,9 +459,10 @@ fn config_title(error: settings::Invalid) -> String {
 fn dictionary_title(error: dictionary::Invalid) -> String {
     use dictionary::Invalid;
     match error {
-        Invalid::Parse { line } | Invalid::EmptyWritten { line } => {
+        Invalid::Parse { line } | Invalid::EmptyWritten { line } | Invalid::EmptyHeard { line } => {
             with_line("dictionary.toml: invalid entry", line)
         }
+        Invalid::RepeatedHeard { line } => with_line("dictionary.toml: repeated heard form", line),
         Invalid::TooLarge => "dictionary.toml: file too large".to_owned(),
         Invalid::Unreadable(_) => "dictionary.toml: file not readable".to_owned(),
     }

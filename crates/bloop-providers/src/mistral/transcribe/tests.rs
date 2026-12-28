@@ -50,6 +50,7 @@ fn options() -> TranscriptionOptions<'static> {
     TranscriptionOptions {
         language: "fr",
         vocabulary: &VOCABULARY,
+        replacements: &[],
         sample_rate: RATE,
     }
 }
