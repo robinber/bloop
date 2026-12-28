@@ -28,8 +28,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardItem, NSPasteboardItemDataProvider, NSPasteboardType,
-    NSRunningApplication, NSWorkspace,
+    NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardItemDataProvider,
+    NSPasteboardType, NSRunningApplication, NSWorkspace,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
@@ -99,7 +99,9 @@ impl Paster {
         let saved = save(&pasteboard);
         // The target can change while the save waits for another application.
         check(recorded)?;
-        let written = pasteboard.clearContents();
+        // macOS does not send this content to the other devices of the user.
+        let written = pasteboard
+            .prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
         let provider = TextProvider::new(self.mtm, generation, text, saved, written);
         let item = NSPasteboardItem::new();
         let marked = item.setDataProvider_forTypes(
