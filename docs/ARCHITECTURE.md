@@ -261,6 +261,7 @@ The event tap (`bloop-macos/src/keys.rs`) is an active session tap on key down, 
 - Another key except Escape, a modifier, or a click during the hold is `OtherInputDuringHold`. The tap passes it to the applications.
 - From the dictation key press to the end of the capture, Escape is blocked completely: the key down, the repeats, and the key up. The tap sends `Escape`, which ends the hold or cancels the capture. At other times, Escape passes (`escape_is_blocked_only_during_a_capture`, `a_blocked_escape_press_stays_blocked_after_the_capture`). After each event, the handler in `main` gives the tap `Core::capture_active`, true while the capture is `Pending` or `Listening`.
 - The tap ignores the paste commands that Bloop posts.
+- The tap can miss the release of the key, for example when the screen locks. During a hold, a timer reads the physical key every 250 ms and sends the release when the key is up. The state machine ignores this event after a normal release. An "up" counts only after a "down" during the same hold, because a keyboard remapper can make a held key read "up". The next press starts a new hold (`the_press_after_a_missed_release_is_a_new_press`). No test covers the timer.
 - When macOS disables the tap, the tap enables itself again, ends a hold as a combination, and resets its key state (`an_interruption_during_the_hold_ends_it_and_ignores_the_missed_release`).
 - The callback catches a panic of the handler and passes the event.
 

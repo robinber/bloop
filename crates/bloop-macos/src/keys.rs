@@ -4,6 +4,9 @@
 //! from the dictation key press to the end of the capture. It blocks that Escape press
 //! completely: the key down, the key repeats, and the key up. It sends the events of the state
 //! machine through [`MainSink`]. It ignores the paste commands that Bloop posts.
+//!
+//! The tap can miss the release of the dictation key, for example when the screen locks. Thus a timer
+//! also reads the physical key during a hold.
 
 #![expect(
     unsafe_code,
@@ -16,6 +19,7 @@ use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
+use std::time::Duration;
 
 use bloop_core::ports::platform::EventSink;
 use bloop_core::session::Event;
@@ -24,15 +28,16 @@ use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, CFRunLoopMode, CFRunLoopSource, kCFRunLoopCommonModes,
 };
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventMask, CGEventTapLocation, CGEventTapOptions,
-    CGEventTapPlacement, CGEventTapProxy, CGEventType,
+    CGEvent, CGEventField, CGEventFlags, CGEventMask, CGEventSource, CGEventSourceStateID,
+    CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
 
 use crate::events::MainSink;
-use crate::paste;
+use crate::{paste, scheduler};
 
-/// `kVK_RightCommand`.
-const RIGHT_COMMAND: i64 = 0x36;
+/// `kVK_RightCommand`, as the key state and as the keyboard events give it.
+const RIGHT_COMMAND_KEY: u16 = 0x36;
+const RIGHT_COMMAND: i64 = RIGHT_COMMAND_KEY as i64;
 /// `kVK_Escape`.
 const ESCAPE: i64 = 0x35;
 /// `NX_DEVICERCMDKEYMASK`.
@@ -43,6 +48,9 @@ const OTHER_MODIFIERS: u64 = CGEventFlags::MaskShift.bits()
     | CGEventFlags::MaskControl.bits()
     | CGEventFlags::MaskAlternate.bits()
     | LEFT_COMMAND_DOWN;
+
+/// The time between two readings of the physical key during a hold.
+const READING_INTERVAL: Duration = Duration::from_millis(250);
 
 const EVENTS: CGEventMask = mask(CGEventType::KeyDown)
     | mask(CGEventType::KeyUp)
@@ -175,6 +183,9 @@ impl TapState {
         };
         self.keys.set(keys);
         if let Some(signal) = signal {
+            if matches!(signal, Event::DictationKeyDown) {
+                watch_release(false);
+            }
             MainSink.send(signal);
         }
         verdict
@@ -186,6 +197,20 @@ impl TapState {
             CGEvent::tap_enable(port, true);
         }
     }
+}
+
+/// Reads the physical key until it is up, then sends the release that the tap can miss.
+/// After a normal release, this second event has no effect.
+///
+/// A keyboard remapper can make a held key read "up". Thus an "up" counts only after a "down".
+fn watch_release(read_down: bool) {
+    scheduler::run_after(READING_INTERVAL, move || {
+        if CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, RIGHT_COMMAND_KEY) {
+            watch_release(true);
+        } else if read_down {
+            MainSink.send(Event::DictationKeyUp);
+        }
+    });
 }
 
 fn keycode(event: &CGEvent) -> i64 {
@@ -218,12 +243,9 @@ impl Keys {
             return self.other_input();
         }
         let down = flags & RIGHT_COMMAND_DOWN != 0;
-        if down == self.held {
-            return None;
-        }
-        self.held = down;
+        let held = mem::replace(&mut self.held, down);
         if !down {
-            Some(Event::DictationKeyUp)
+            held.then_some(Event::DictationKeyUp)
         } else if flags & OTHER_MODIFIERS == 0 {
             Some(Event::DictationKeyDown)
         } else {
@@ -408,6 +430,20 @@ mod tests {
         assert_matches!(
             keys.flags_changed(RIGHT_COMMAND, COMMAND | RIGHT_COMMAND_DOWN),
             Some(Event::DictationKeyDown)
+        );
+    }
+
+    #[test]
+    fn the_press_after_a_missed_release_is_a_new_press() {
+        let mut keys = holding();
+
+        assert_matches!(
+            keys.flags_changed(RIGHT_COMMAND, COMMAND | RIGHT_COMMAND_DOWN),
+            Some(Event::DictationKeyDown)
+        );
+        assert_matches!(
+            keys.flags_changed(RIGHT_COMMAND, 0),
+            Some(Event::DictationKeyUp)
         );
     }
 

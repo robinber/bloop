@@ -92,7 +92,7 @@ No test covers the real permissions, microphone, network, or AppKit behavior. Af
 
 | Surface | Checks |
 | --- | --- |
-| `bloop-macos/src/keys.rs` | Short hold, Right Command combinations, Escape press, repeats, and release, and sleep during a capture. |
+| `bloop-macos/src/keys.rs` | Short hold, Right Command combinations, Escape press, repeats, and release, and sleep during a capture. A hold of 10 s does not end before the release. Lock the screen during a hold, release the key, then unlock: the orb is closed, and the next press starts a dictation. |
 | `bloop-audio` | Microphone permission and device selection, silence, a long capture, and consecutive dictations. |
 | `bloop-macos/src/paste.rs` and `paste/clipboard.rs` | Paste in a native application, a browser, and a terminal; a changed target; secure input; an unread clipboard item; text and image restoration; a clipboard above `MAX_SAVED_ITEMS`, such as 65 files copied in Finder, where the text stays as a normal item that a clipboard manager records after the target reads it; consecutive pastes; cancellation; and quit during a pending transaction. |
 | `bloop-macos/src/menu.rs` and `bloop-app/src/menu.rs` | Refresh at open, checkmarks, submenus, ⌘Q, and the file and permission links. In **Prompt**, the checkmark on the submenu of the default prompt and on its **Default prompt**, a click on an application, and **Add application** with the open applications change `config.toml`. |
