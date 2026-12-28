@@ -15,16 +15,16 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 spark
 
 - The top of the menu shows **Lexis · French · No chat**. With `proofread = true` in `[lexis]`, the server corrects the text and the menu shows **Lexis · French · Proofreading**. The server must have a correction model loaded. These lines identify the mode. They do not check the connection.
 - Bloop connects to `ws://127.0.0.1:8765/v1/dictation`. The `port` key changes the port.
-- Use `language = "fr"` or leave the default. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
+- Use `language = "fr"` or leave the default. With another language, each dictation fails and the menu shows `config.toml: Lexis needs language = "fr"`. Lexis uses the `codex` profile in `clean` mode. Bloop sends the written forms of your dictionary at the start of each session. The opening message has a 64 KiB limit. A dictionary that exceeds the server's term or context limits can fail the dictation.
 - The hold delay, paste checks, and recovery card still apply. Wait for one dictation to finish before starting the next one on a single-session server.
 - Bloop skips Mistral completely: no transcription, no correction, and no built-in or user prompt, even when `[refine] enabled` is true. The menu hides **Correct text**, **Prompt**, and **Model**. Your settings stay in the file and apply again with Mistral.
 - When the server does not answer, the dictation fails with red bars and the menu shows **Lexis did not answer the last dictation**. Check the server and the tunnel, or select **Transcription > Mistral**. Bloop never sends the audio to Mistral on its own after a Lexis failure.
-- Red bars without this line can mean that the server is busy, the language is unsupported, or Lexis asked for a review.
+- Red bars without a line in the menu can mean that the server is busy, or that Lexis asked for a review.
 - Bloop reads the Mistral API key at start with both choices, so that a change needs no restart.
 
 ### Launch with Lexis only
 
-`BLOOP_CORE_PORT` selects Lexis for the whole process, whatever `config.toml` contains. Quit any running copy of Bloop, then start the bundle from the repository root.
+`BLOOP_CORE_PORT` selects Lexis for the whole process, whatever `config.toml` contains. Quit Bloop, then start the bundle from the repository root. While another Bloop process runs, the command writes an error and exits.
 
 ```sh
 BLOOP_CORE_PORT=8765 target/release/Bloop.app/Contents/MacOS/Bloop
@@ -44,20 +44,23 @@ Bloop keeps its files in `~/Library/Application Support/Bloop/`:
 | `config.toml` | The settings | 64 KiB |
 | `dictionary.toml` | The dictionary | 256 KiB |
 | `prompts/` | Your correction prompts, one `.md` file each | 32 KiB for each file |
+| `bloop.lock` | Nothing. Bloop locks this file so that only one process runs. | |
 
 At the first start, Bloop writes a commented `config.toml` with the default values, a commented `dictionary.toml` without entries, and the empty `prompts` folder.
-It never changes an existing file at start. To get a commented file again, delete it, then quit and open Bloop again.
+It never changes an existing file at start. To get a commented file again, delete it, then quit and open Bloop again. The new `config.toml` has the default values: it selects Mistral, also when the deleted file selected Lexis.
 
 Bloop reads `config.toml` and `dictionary.toml` again at each dictation key press and each time the status menu opens.
 When the correction is on, it also reads the prompt of the dictation: the prompt of the application in front at the key press, or the selected prompt. A change applies from the next dictation, without a restart.
 A dictation that already started keeps the settings of its key press.
+
+A `config.toml` that is missing or empty when Bloop starts gives the default values. While Bloop runs, a `config.toml` that disappears or becomes empty after Bloop read its content prevents dictation until the content is back. The default values select Mistral.
 
 A file over its size limit, a file that is not UTF-8 text, or a file with an error prevents dictation until you fix it.
 The menu shows the file and, when the parser gives it, the line. The menu and the log never show the content of a file.
 
 ## Settings file
 
-Each key of `config.toml` is optional. A missing key has its default value. Each table rejects an unknown key.
+Each key of `config.toml` is optional, except `provider`: a `[transcriber]` or `[chat]` table needs it. A missing key or table has its default values. Each table rejects an unknown key.
 
 | Key | Default | Values |
 | --- | --- | --- |
@@ -100,6 +103,7 @@ An invalid file shows one line in the menu and hides **Correct text** and the su
 - `config.toml: invalid setting, line N` for a syntax error, a wrong type, a value out of its limits, an unknown key, or a `schema` other than `1`.
   The same application in two lists of `[refine.apps]` also gives this error, with the line of the `[refine.apps]` header.
 - `config.toml: file too large` and `config.toml: file not readable`.
+- `config.toml: missing or empty, restore its content` when the file lost its content while Bloop runs. When the file is missing, the line opens its folder.
 
 In `[transcriber]` and `[chat]`, an unknown key, a wrong type, or an invalid transcription model gives the line of the table header. Select the line to open the file.
 

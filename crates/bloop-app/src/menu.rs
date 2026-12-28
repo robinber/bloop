@@ -1,7 +1,7 @@
 //! The content of the status menu: the status lines, "Correct text", the lists, and the menu actions.
 //!
 //! Each time the menu opens, `AppMenu` refreshes the settings hub, looks up the names of the listed applications and
-//! the open applications outside the hub borrow, and builds the model with the pure function `build`.
+//! the open applications outside the hub borrow, and builds the model with `build`.
 //! The status lines give the file and the line of an error, never the file content.
 //! `AppKit` calls `AppMenu` from Objective-C, thus nothing here panics. A failed borrow logs an error.
 //! "Choose…" runs a modal file panel. `AppMenu` holds no borrow while it runs, because events keep arriving.
@@ -28,6 +28,8 @@ const HOLDS: [u64; 4] = [150, 220, 300, 400];
 pub(crate) struct Facts {
     /// The permissions that are missing at start. macOS can keep the old result until Bloop starts again.
     pub(crate) missing: Vec<Permission>,
+    /// Reads the microphone permission, which the user can refuse after the start.
+    pub(crate) microphone: fn() -> bool,
     /// `true` when the event tap operates.
     pub(crate) tap: bool,
     /// The error of the transcription API key at start.
@@ -385,7 +387,9 @@ fn add_items(menu: &mut Builder, apps: &AppNames, prompt: &PromptName, list: &[A
 /// Adds the status lines: the missing permissions and the API key, which need a restart, then the file errors.
 /// When nothing needs action, the line says how to dictate.
 fn status(menu: &mut Builder, facts: &Facts, view: &View) {
-    for &permission in &facts.missing {
+    let refused = !facts.missing.contains(&Permission::Microphone) && !(facts.microphone)();
+    let microphone = refused.then_some(Permission::Microphone);
+    for permission in facts.missing.iter().copied().chain(microphone) {
         menu.action(
             permission_title(permission).to_owned(),
             Action::OpenPermission(permission),
@@ -409,6 +413,10 @@ fn status(menu: &mut Builder, facts: &Facts, view: &View) {
     }
     if let Err(error) = &view.settings {
         menu.action(config_title(*error), Action::OpenConfig);
+    }
+    if view.language_refused {
+        let title = "config.toml: Lexis needs language = \"fr\"".to_owned();
+        menu.action(title, Action::OpenConfig);
     }
     for (name, error) in view.prompt.iter().chain(&view.routed) {
         menu.action(prompt_title(name, *error), Action::OpenPrompts);
@@ -444,6 +452,7 @@ fn config_title(error: settings::Invalid) -> String {
         }
         Invalid::TooLarge => "config.toml: file too large".to_owned(),
         Invalid::Unreadable(_) => "config.toml: file not readable".to_owned(),
+        Invalid::Lost => "config.toml: missing or empty, restore its content".to_owned(),
     }
 }
 

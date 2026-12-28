@@ -10,6 +10,7 @@ use crate::prompts::{AppLists, PromptError};
 use crate::settings::{self, AppId, HoldMs, PromptName};
 
 mod app_menu;
+mod failures;
 
 const READY: &str = "Ready: hold Right Command to dictate";
 const RESTART: &str = "Then open Bloop again";
@@ -21,6 +22,7 @@ const NOTES: &str = "com.apple.Notes";
 fn facts() -> Facts {
     Facts {
         missing: Vec::new(),
+        microphone: || true,
         tap: true,
         key: None,
     }
@@ -46,6 +48,7 @@ fn view() -> View {
         prompt: None,
         routed: Vec::new(),
         dictionary: None,
+        language_refused: false,
         key_refused: false,
         prompts: vec![name("dev"), name("natural-light")],
         lists: AppLists::new(),
@@ -654,6 +657,7 @@ fn the_key_line_follows_the_missing_permissions() {
         missing: vec![Permission::Accessibility],
         tap: false,
         key: Some(SecretError::Unavailable),
+        ..facts()
     };
 
     assert_eq!(
@@ -808,8 +812,7 @@ fn an_invalid_dictionary_opens_the_file() {
 fn the_restart_lines_come_before_the_file_errors() {
     let facts = Facts {
         missing: vec![Permission::Microphone],
-        tap: true,
-        key: None,
+        ..facts()
     };
     let view = View {
         settings: Ok(summary(true)),

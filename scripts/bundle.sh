@@ -16,7 +16,7 @@ version="${version##*[#@]}"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 cp "$root/target/release/bloop-app" "$app/Contents/MacOS/Bloop"
 
-codesign --force --sign "$identity" "$app"
+codesign --force --options runtime --entitlements "$root/bundle/Bloop.entitlements" --sign "$identity" "$app"
 codesign --verify --strict "$app"
 
 echo "$app"

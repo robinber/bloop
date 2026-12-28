@@ -13,7 +13,10 @@ mod settings;
 mod worker;
 
 use std::ffi::OsStr;
+use std::fs::File;
+use std::io;
 use std::num::NonZeroU16;
+use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -68,6 +71,23 @@ fn core_proofreading(
     }
 }
 
+/// Locks the file at `path`, because two Bloop processes would both record and paste.
+/// Fails when another process holds the lock. Returns `None` when the file is not available.
+fn lock_process(path: &Path) -> io::Result<Option<File>> {
+    match files::lock(path) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            tracing::error!("another Bloop process runs, this process stops");
+            eprintln!("bloop: another Bloop process runs, quit it first");
+            Err(error)
+        }
+        Err(error) => {
+            tracing::warn!(kind = ?error.kind(), "the lock file is not available, Bloop runs without it");
+            Ok(None)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let port = match core_port(std::env::var_os("BLOOP_CORE_PORT").as_deref()) {
         Ok(port) => port,
@@ -93,6 +113,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     tracing::info!("Bloop starts");
+    let Some(paths) = Paths::in_home() else {
+        tracing::error!("the home folder is unknown");
+        return ExitCode::FAILURE;
+    };
+    // `_lock` keeps the lock until `main` returns.
+    let Ok(_lock) = lock_process(&paths.lock) else {
+        return ExitCode::FAILURE;
+    };
     let runtime = match Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -112,10 +140,6 @@ fn main() -> ExitCode {
     if !missing.is_empty() {
         tracing::warn!(?missing, "permissions are missing");
     }
-    let Some(paths) = Paths::in_home() else {
-        tracing::error!("the home folder is unknown");
-        return ExitCode::FAILURE;
-    };
     let hub = Rc::new(if let Some(port) = port {
         Hub::start_core(paths, port, proofreading)
     } else {
@@ -150,6 +174,7 @@ fn main() -> ExitCode {
     }
     let facts = Facts {
         missing,
+        microphone: permissions::microphone_allowed,
         tap: tap.is_some(),
         key: hub.key_error(),
     };
@@ -158,8 +183,7 @@ fn main() -> ExitCode {
         running: workspace::running_apps,
         choose: Box::new(move || workspace::choose_app(mtm)),
     };
-    let menu = AppMenu::new(Rc::clone(&hub), facts, lookups);
-    let _menu = StatusMenu::new(mtm, Box::new(menu));
+    let _menu = StatusMenu::new(mtm, Box::new(AppMenu::new(Rc::clone(&hub), facts, lookups)));
     events::set_handler(mtm, move |event| {
         hub.note(&event);
         driver.handle(event);
